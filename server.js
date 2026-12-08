@@ -893,8 +893,7 @@ app.post('/api/login', async (req, res) => {
 
     const token = jwt.sign(
       { id: user.id, username: user.username, designation: user.designation, is_admin: user.is_admin, is_superuser: user.is_superuser, must_change_password: user.must_change_password, active_in: user.active_in, dbName }, 
-      SECRET_KEY, 
-      { expiresIn: '8h' }
+      SECRET_KEY
     );
     res.json({ token, user });
   } catch (error) {
@@ -907,14 +906,18 @@ app.post('/api/switch-db', (req, res) => {
   const token = authHeader && authHeader.split(' ')[1];
   const newDbName = req.headers['x-database'] || 'QA';
 
-  if (!token) return res.sendStatus(401);
+  if (!token || token === 'null' || token === 'undefined') {
+    return res.status(401).json({ error: 'You are not logged in. Please log in to continue.', code: 'NOT_LOGGED_IN' });
+  }
 
-  jwt.verify(token, SECRET_KEY, async (err, userPayload) => {
-    if (err) return res.sendStatus(403);
+  jwt.verify(token, SECRET_KEY, { ignoreExpiration: true }, async (err, userPayload) => {
+    if (err) {
+      return res.status(401).json({ error: 'You are not logged in or your session is invalid. Please log in again.', code: 'NOT_LOGGED_IN' });
+    }
     
     try {
       const users = await query(sharedDb, 'SELECT * FROM users WHERE id = ?', [userPayload.id]);
-      if (users.length === 0) return res.status(401).json({ error: 'User not found' });
+      if (users.length === 0) return res.status(401).json({ error: 'User not found. Please log in again.', code: 'NOT_LOGGED_IN' });
       
       const user = users[0];
       if (user.is_active === 0) return res.status(403).json({ error: 'Account is archived.' });
@@ -931,8 +934,7 @@ app.post('/api/switch-db', (req, res) => {
 
       const newToken = jwt.sign(
         { id: user.id, username: user.username, designation: user.designation, is_admin: user.is_admin, is_superuser: user.is_superuser, must_change_password: user.must_change_password, active_in: user.active_in, dbName: newDbName }, 
-        SECRET_KEY, 
-        { expiresIn: '8h' }
+        SECRET_KEY
       );
       res.json({ token: newToken, user });
     } catch (error) {
@@ -947,10 +949,14 @@ const authenticateToken = (req, res, next) => {
   const token = authHeader && authHeader.split(' ')[1]; // Format: "Bearer <token>"
   const dbName = req.headers['x-database'] || 'QA';
   
-  if (!token) return res.sendStatus(401);
+  if (!token || token === 'null' || token === 'undefined') {
+    return res.status(401).json({ error: 'You are not logged in. Please log in to perform this action.', code: 'NOT_LOGGED_IN' });
+  }
 
-  jwt.verify(token, SECRET_KEY, (err, user) => {
-    if (err) return res.sendStatus(403);
+  jwt.verify(token, SECRET_KEY, { ignoreExpiration: true }, (err, user) => {
+    if (err) {
+      return res.status(401).json({ error: 'You are not logged in or your session is invalid. Please log in again.', code: 'NOT_LOGGED_IN' });
+    }
     
     const activeIn = Array.isArray(user.active_in) ? user.active_in : [];
     if (!user.is_admin && !user.is_superuser && activeIn.length > 0 && !activeIn.includes(dbName)) {
