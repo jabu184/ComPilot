@@ -16,11 +16,11 @@
     };
   </script>
   <!-- Load Tailwind CSS -->
-  <script src="js/tailwindcss.js?v=2.9"></script>
+  <script src="js/tailwindcss.js?v=2.91"></script>
   <!-- Load Vue.js -->
-  <script src="js/vue.global.prod.js?v=2.9"></script>
+  <script src="js/vue.global.prod.js?v=2.91"></script>
   <!-- Load Chart.js -->
-  <script src="js/chart.js?v=2.9"></script>
+  <script src="js/chart.js?v=2.91"></script>
 </head>
 <body class="bg-gray-50 text-gray-800 font-sans p-8">
   <div id="app" class="max-w-5xl mx-auto bg-white rounded-lg shadow-md p-6">
@@ -611,29 +611,57 @@
                       <span v-if="log.status !== 'Draft'">Sent to <strong>{{ getAssessorName(log.assigned_assessor_id) }}</strong> on {{ formatDate(log.created_at, true) }}</span>
                       <span v-else>Draft saved on {{ formatDate(log.created_at, true) }}</span>
                     </div>
-                    <p class="text-gray-700 mt-1 mb-2 whitespace-pre-wrap">{{ log.trainee_comments }}</p>
-                    <div v-if="log.assessor_comments" class="border-t border-gray-100 pt-2 mt-2 bg-slate-50/70 p-2.5 rounded-lg border border-slate-200">
-                      <div class="flex justify-between items-center mb-2">
+                    <!-- Unified Chronological Conversation & Feedback Trail -->
+                    <div class="mt-2 bg-slate-50/70 p-2.5 rounded-lg border border-slate-200">
+                      <div class="flex justify-between items-center mb-2 flex-wrap gap-1">
                         <span class="text-xs font-bold text-slate-800 flex items-center gap-1.5">
                           <svg class="w-3.5 h-3.5 text-blue-600" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 10h.01M12 10h.01M16 10h.01M9 16H5a2 2 0 01-2-2V6a2 2 0 012-2h14a2 2 0 012 2v8a2 2 0 01-2 2h-5l-5 5v-5z"></path></svg>
-                          Trainer Feedback & Notes Trail
+                          Case Notes &amp; Feedback Trail
                         </span>
                         <span v-if="log.score" class="text-xs font-bold text-blue-800 bg-blue-100 border border-blue-200 px-2 py-0.5 rounded-full">Supervision: {{ getSupervisionLabel(log.score) }}</span>
                       </div>
-                      <div class="space-y-2">
-                        <div v-for="(block, bIdx) in parseCommentBlocks(log.assessor_comments)" :key="bIdx" class="bg-white p-2.5 rounded border border-gray-200 shadow-sm text-xs">
+                      <div v-if="buildLogConversationTimeline(log).length > 0" class="space-y-2">
+                        <div v-for="(entry, eIdx) in buildLogConversationTimeline(log)" :key="eIdx"
+                             :class="[
+                               entry.role === 'trainee' ? 'bg-blue-50/40 border-blue-200/80' : 'bg-white border-gray-200',
+                               (entry.role === 'trainee' && editingPlanLogId === log.id && editingTraineeBlockIndex === entry.blockIndex) ? 'ring-2 ring-amber-400 border-amber-400 bg-amber-50/40' : ''
+                             ]"
+                             class="p-2.5 rounded border shadow-sm text-xs transition">
                           <div class="flex flex-wrap items-center justify-between gap-1 mb-1 pb-1 border-b border-gray-100 text-[11px]">
-                            <span class="font-bold text-blue-900 flex items-center gap-1">
-                              <span>👤</span> {{ block.trainer }}
+                            <span :class="entry.role === 'trainee' ? 'text-indigo-900' : 'text-blue-900'" class="font-bold flex items-center gap-1.5">
+                              <span>{{ entry.role === 'trainee' ? '🎓' : '👤' }}</span>
+                              <span>{{ entry.author }}</span>
+                              <span :class="entry.role === 'trainee' ? 'bg-indigo-100 text-indigo-800 border-indigo-200' : 'bg-slate-100 text-slate-700 border-slate-200'" class="text-[10px] font-semibold px-1.5 py-0.2 rounded border">{{ entry.label }}</span>
                             </span>
                             <div class="flex items-center gap-1.5 flex-wrap">
-                              <span v-if="block.supervision" class="font-semibold text-emerald-800 bg-emerald-50 border border-emerald-200 px-1.5 py-0.2 rounded text-[10px]">{{ block.supervision }}</span>
-                              <span v-if="block.date" class="text-gray-500 font-medium bg-gray-100 px-1.5 py-0.2 rounded text-[10px]">🕒 {{ block.date }}</span>
+                              <span v-if="entry.supervision" class="font-semibold text-emerald-800 bg-emerald-50 border border-emerald-200 px-1.5 py-0.2 rounded text-[10px]">{{ entry.supervision }}</span>
+                              <span v-if="entry.date" class="text-gray-500 font-medium bg-gray-100 px-1.5 py-0.2 rounded text-[10px]">🕒 {{ entry.date }}<span v-if="entry.editedDate || entry.isEdited" class="text-amber-700 ml-1 italic">(edited)</span></span>
+                              <template v-if="entry.role === 'trainee' && (log.status === 'Draft' || log.status === 'Pending_Review' || log.status === 'Needs_Amendment')">
+                                <button type="button"
+                                        @click.stop="(editingPlanLogId === log.id && editingTraineeBlockIndex === entry.blockIndex) ? cancelEditTraineeComment() : startEditTraineeComment(log, entry)"
+                                        :class="(editingPlanLogId === log.id && editingTraineeBlockIndex === entry.blockIndex) ? 'bg-amber-200 text-amber-900 border-amber-300' : 'bg-white hover:bg-blue-50 text-blue-700 border-blue-200'"
+                                        class="text-[10px] font-semibold px-1.5 py-0.5 rounded border transition cursor-pointer"
+                                        title="Edit this specific comment">
+                                  {{ (editingPlanLogId === log.id && editingTraineeBlockIndex === entry.blockIndex) ? 'Editing...' : '✏️ Edit' }}
+                                </button>
+                                <button type="button"
+                                        @click.stop="deleteTraineeComment(log, entry)"
+                                        class="text-[10px] font-semibold px-1.5 py-0.5 rounded border bg-white hover:bg-red-50 text-red-600 border-red-200 transition cursor-pointer"
+                                        title="Delete this comment">
+                                  🗑️ Delete
+                                </button>
+                              </template>
                             </div>
                           </div>
-                          <div class="text-gray-800 whitespace-pre-wrap leading-relaxed">{{ block.content }}</div>
+                          <div v-if="entry.text" class="text-gray-800 whitespace-pre-wrap leading-relaxed">{{ entry.text }}</div>
+                          <div v-if="entry.images && entry.images.length > 0" class="mt-2 flex flex-wrap gap-2">
+                            <button v-for="(img, imgIdx) in entry.images" :key="imgIdx" type="button" @click.stop="openImagePreview(img.url, img.name)" class="group relative block border border-gray-200 rounded overflow-hidden bg-gray-100 hover:border-blue-400 transition shadow-2xs" :title="'Click to view ' + img.name">
+                              <img :src="img.url" :alt="img.name" class="h-24 w-auto max-w-[180px] object-cover group-hover:opacity-90 transition" loading="lazy" />
+                            </button>
+                          </div>
                         </div>
                       </div>
+                      <div v-else class="text-xs text-gray-400 italic">No reflective notes provided.</div>
                     </div>
                     <div v-if="(user.is_admin || user.is_superuser || isTrainerInAny) && log.reviewed_at" class="border-t border-gray-100 pt-1.5 mt-2 flex flex-wrap items-center justify-between text-xs text-gray-500 bg-gray-50 px-2.5 py-1 rounded">
                       <div class="flex items-center gap-1.5 flex-wrap">
@@ -645,9 +673,70 @@
                       </div>
                     </div>
                     <div v-if="log.status === 'Draft' || log.status === 'Pending_Review' || log.status === 'Needs_Amendment'" class="border-t border-gray-100 pt-2 mt-2 flex flex-wrap items-center gap-3">
-                      <button @click="editPlanLog(log)" class="text-xs text-blue-600 font-semibold hover:underline">Edit / Reassign Trainer</button>
+                      <button @click="editingPlanLogId === log.id ? cancelEditPlanLog() : editPlanLog(log)" class="text-xs text-blue-600 font-semibold hover:underline">
+                        {{ editingPlanLogId === log.id ? 'Close Update' : 'Update / Reassign' }}
+                      </button>
                       <button v-if="log.status === 'Draft' || log.status === 'Pending_Review'" @click="openTransferLogModal(log)" class="text-xs text-indigo-600 font-semibold hover:underline">Transfer Competency</button>
                       <button @click="deletePlanLog(log.id)" class="text-xs text-red-600 font-semibold hover:underline">Delete</button>
+                    </div>
+
+                    <!-- Inline Update Case Log / Reassign Trainer Form (directly below this log entry) -->
+                    <div v-if="editingPlanLogId === log.id" class="mt-3 bg-blue-50/70 p-4 rounded-lg border-2 border-blue-200 shadow-inner">
+                      <div class="flex items-center justify-between mb-3">
+                        <h5 class="font-semibold text-blue-900 text-sm">Update Case Log / Reassign Trainer</h5>
+                        <button type="button" @click="cancelEditPlanLog" class="text-xs text-gray-500 hover:text-gray-800 font-semibold">&times; Cancel</button>
+                      </div>
+                      <div class="flex flex-col sm:flex-row gap-3 mb-3">
+                        <input v-model="newPlanLog.patient_reference" placeholder="Anonymized Case Ref / Patient No." class="w-full sm:w-2/3 border border-gray-300 rounded px-2 py-1.5 text-sm bg-white focus:ring-blue-500">
+                        <input type="date" v-model="newPlanLog.log_date" class="w-full sm:w-1/3 border border-gray-300 rounded px-2 py-1.5 text-sm bg-white focus:ring-blue-500">
+                      </div>
+                      <div v-if="editingTraineeBlockIndex !== null" class="flex items-center justify-between gap-2 flex-wrap mb-1.5">
+                        <span class="text-xs text-amber-800 bg-amber-50 px-2 py-0.5 rounded border border-amber-200 font-medium">
+                          ✏️ Editing your comment from {{ editingTraineeBlockDate || 'earlier' }}
+                        </span>
+                        <button type="button" @click="cancelEditTraineeComment" class="text-xs text-blue-600 hover:underline font-semibold">Switch to New Follow-up Comment</button>
+                      </div>
+                      <div v-else-if="editingPlanLogOriginalStatus !== 'Draft' || editingPlanLogAssessorComments" class="text-xs font-semibold text-blue-900 mb-1">
+                        Add Follow-up Comment / Response <span class="font-normal text-gray-500">(recorded as a new timestamped entry; leave blank if only updating ref/date/trainer)</span>
+                      </div>
+                      <textarea v-model="newPlanLog.trainee_comments"
+                                @paste="handlePlanLogImagePaste($event, comp.id)"
+                                :placeholder="editingTraineeBlockIndex !== null ? 'Edit your selected comment (you can paste or remove screenshots below)...' : ((editingPlanLogOriginalStatus !== 'Draft' || editingPlanLogAssessorComments) ? 'Write a follow-up comment or response (you can paste screenshots with Ctrl+V)...' : 'Reflective clinical text (you can paste screenshots directly with Ctrl+V)...')"
+                                class="w-full mb-2 border border-gray-300 rounded px-2 py-1.5 text-sm bg-white focus:ring-blue-500 min-h-[80px]"></textarea>
+                      <!-- Image Attachment Bar (Paste or Upload) -->
+                      <div class="mb-3 bg-white/80 border border-dashed border-blue-200 rounded p-2.5">
+                        <div class="flex flex-wrap items-center justify-between gap-2">
+                          <span class="text-xs text-gray-600 flex items-center gap-1.5">
+                            <span>🖼️</span>
+                            <span>Paste an image (<strong>Ctrl+V</strong>) into the notes box above, or attach image files:</span>
+                          </span>
+                          <label class="inline-flex items-center gap-1.5 bg-blue-50 hover:bg-blue-100 text-blue-800 border border-blue-200 text-xs font-semibold px-2.5 py-1 rounded cursor-pointer transition shadow-2xs">
+                            <span>📎 Attach Image</span>
+                            <input type="file" accept="image/*" multiple class="hidden" @change="handlePlanLogImageSelect($event, comp.id)" :disabled="isUploadingLogImage" />
+                          </label>
+                        </div>
+                        <div v-if="isUploadingLogImage" class="mt-2 text-xs text-blue-700 font-semibold flex items-center gap-2">
+                          <span class="animate-spin inline-block h-3.5 w-3.5 border-2 border-blue-600 border-t-transparent rounded-full"></span>
+                          <span>Uploading image attachment...</span>
+                        </div>
+                        <div v-if="newPlanLogImages.length > 0" class="mt-2.5 flex flex-wrap gap-2">
+                          <div v-for="(img, imgIdx) in newPlanLogImages" :key="img.url" class="relative group border border-gray-200 rounded p-1 bg-white shadow-2xs">
+                            <img :src="img.url" :alt="img.name" @click="openImagePreview(img.url, img.name)" class="h-20 w-auto max-w-[140px] object-cover rounded cursor-pointer hover:opacity-90 transition" />
+                            <button type="button" @click="removeNewPlanLogImage(imgIdx)" class="absolute -top-2 -right-2 bg-red-600 hover:bg-red-700 text-white rounded-full w-5 h-5 flex items-center justify-center text-xs font-bold shadow" title="Remove attached image">&times;</button>
+                            <div class="text-[10px] text-gray-500 truncate max-w-[130px] mt-0.5">{{ img.name }}</div>
+                          </div>
+                        </div>
+                      </div>
+                      <select v-model="newPlanLog.assigned_assessor_id" class="w-full mb-3 border border-gray-300 rounded px-2 py-1.5 text-sm bg-white focus:ring-blue-500">
+                        <option disabled value="">Select a Trainer/Assessor...</option>
+                        <option v-for="a in eligibleAssessors" :key="a.id" :value="a.id">{{ a.full_name }} ({{ a.designation }})</option>
+                      </select>
+                      <div v-if="eligibleAssessors.length === 0" class="text-xs text-red-600 mb-2 font-bold">No eligible trainers found for this competency.</div>
+                      <div class="flex flex-wrap gap-2">
+                        <button @click="submitPlanLog(comp.id, true)" :disabled="!newPlanLog.patient_reference || isUploadingLogImage" class="bg-gray-200 hover:bg-gray-300 text-gray-800 font-medium py-1.5 px-3 rounded text-sm disabled:opacity-50 shadow-sm transition border border-gray-300">Save Draft</button>
+                        <button @click="submitPlanLog(comp.id, false)" :disabled="!newPlanLog.patient_reference || !newPlanLog.assigned_assessor_id || isUploadingLogImage" class="bg-blue-600 hover:bg-blue-700 text-white font-medium py-1.5 px-3 rounded text-sm disabled:opacity-50 shadow-sm transition">Save for Reviewer</button>
+                        <button @click="cancelEditPlanLog" class="bg-gray-400 hover:bg-gray-500 text-white font-medium py-1.5 px-3 rounded text-sm transition shadow-sm ml-auto">Cancel Edit</button>
+                      </div>
                     </div>
                   </li>
                 </ul>
@@ -660,43 +749,49 @@
                 </div>
               </div>
 
-              <!-- Expanded Logbook Add/Edit -->
-              <div v-if="activeLogbookCompId === comp.id && activeLogbookMode === 'add'" class="mt-2 bg-blue-50/50 p-4 rounded border border-blue-100 shadow-inner">
-                <h5 class="font-semibold text-blue-900 text-sm mb-3">{{ editingPlanLogId ? 'Edit Case Log / Reassign Trainer' : 'Add New Case Log' }}</h5>
-                <div v-if="editingPlanLogAssessorComments" class="mb-3 bg-amber-50/60 p-2.5 rounded-lg border border-amber-200">
-                  <div class="text-xs font-bold text-amber-900 mb-2 flex items-center gap-1.5">
-                    <svg class="w-3.5 h-3.5 text-amber-600" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z"></path></svg>
-                    Recorded Trainer Feedback Trail
-                  </div>
-                  <div class="space-y-2">
-                    <div v-for="(block, bIdx) in parseCommentBlocks(editingPlanLogAssessorComments)" :key="bIdx" class="bg-white p-2.5 rounded border border-amber-200/80 shadow-sm text-xs">
-                      <div class="flex flex-wrap items-center justify-between gap-1 mb-1 pb-1 border-b border-gray-100 text-[11px]">
-                        <span class="font-bold text-blue-900 flex items-center gap-1">
-                          <span>👤</span> {{ block.trainer }}
-                        </span>
-                        <div class="flex items-center gap-1.5 flex-wrap">
-                          <span v-if="block.supervision" class="font-semibold text-emerald-800 bg-emerald-50 border border-emerald-200 px-1.5 py-0.2 rounded text-[10px]">{{ block.supervision }}</span>
-                          <span v-if="block.date" class="text-gray-500 font-medium bg-gray-100 px-1.5 py-0.2 rounded text-[10px]">🕒 {{ block.date }}</span>
-                        </div>
-                      </div>
-                      <div class="text-gray-800 whitespace-pre-wrap leading-relaxed">{{ block.content }}</div>
-                    </div>
-                  </div>
-                </div>
+              <!-- Expanded Logbook Add New Case Log -->
+              <div v-if="activeLogbookCompId === comp.id && activeLogbookMode === 'add' && !editingPlanLogId" class="mt-2 bg-blue-50/50 p-4 rounded border border-blue-100 shadow-inner">
+                <h5 class="font-semibold text-blue-900 text-sm mb-3">Add New Case Log</h5>
                 <div class="flex flex-col sm:flex-row gap-3 mb-3">
                   <input v-model="newPlanLog.patient_reference" placeholder="Anonymized Case Ref / Patient No." class="w-full sm:w-2/3 border border-gray-300 rounded px-2 py-1.5 text-sm bg-white focus:ring-blue-500">
                   <input type="date" v-model="newPlanLog.log_date" class="w-full sm:w-1/3 border border-gray-300 rounded px-2 py-1.5 text-sm bg-white focus:ring-blue-500">
                 </div>
-                <textarea v-model="newPlanLog.trainee_comments" placeholder="Reflective clinical text..." class="w-full mb-3 border border-gray-300 rounded px-2 py-1.5 text-sm bg-white focus:ring-blue-500 min-h-[80px]"></textarea>
+                <textarea v-model="newPlanLog.trainee_comments"
+                          @paste="handlePlanLogImagePaste($event, comp.id)"
+                          placeholder="Reflective clinical text (you can paste screenshots directly with Ctrl+V)..."
+                          class="w-full mb-2 border border-gray-300 rounded px-2 py-1.5 text-sm bg-white focus:ring-blue-500 min-h-[80px]"></textarea>
+                <!-- Image Attachment Bar (Paste or Upload) -->
+                <div class="mb-3 bg-white/80 border border-dashed border-blue-200 rounded p-2.5">
+                  <div class="flex flex-wrap items-center justify-between gap-2">
+                    <span class="text-xs text-gray-600 flex items-center gap-1.5">
+                      <span>🖼️</span>
+                      <span>Paste an image (<strong>Ctrl+V</strong>) into the notes box above, or attach image files:</span>
+                    </span>
+                    <label class="inline-flex items-center gap-1.5 bg-blue-50 hover:bg-blue-100 text-blue-800 border border-blue-200 text-xs font-semibold px-2.5 py-1 rounded cursor-pointer transition shadow-2xs">
+                      <span>📎 Attach Image</span>
+                      <input type="file" accept="image/*" multiple class="hidden" @change="handlePlanLogImageSelect($event, comp.id)" :disabled="isUploadingLogImage" />
+                    </label>
+                  </div>
+                  <div v-if="isUploadingLogImage" class="mt-2 text-xs text-blue-700 font-semibold flex items-center gap-2">
+                    <span class="animate-spin inline-block h-3.5 w-3.5 border-2 border-blue-600 border-t-transparent rounded-full"></span>
+                    <span>Uploading image attachment...</span>
+                  </div>
+                  <div v-if="newPlanLogImages.length > 0" class="mt-2.5 flex flex-wrap gap-2">
+                    <div v-for="(img, imgIdx) in newPlanLogImages" :key="img.url" class="relative group border border-gray-200 rounded p-1 bg-white shadow-2xs">
+                      <img :src="img.url" :alt="img.name" @click="openImagePreview(img.url, img.name)" class="h-20 w-auto max-w-[140px] object-cover rounded cursor-pointer hover:opacity-90 transition" />
+                      <button type="button" @click="removeNewPlanLogImage(imgIdx)" class="absolute -top-2 -right-2 bg-red-600 hover:bg-red-700 text-white rounded-full w-5 h-5 flex items-center justify-center text-xs font-bold shadow" title="Remove attached image">&times;</button>
+                      <div class="text-[10px] text-gray-500 truncate max-w-[130px] mt-0.5">{{ img.name }}</div>
+                    </div>
+                  </div>
+                </div>
                 <select v-model="newPlanLog.assigned_assessor_id" class="w-full mb-3 border border-gray-300 rounded px-2 py-1.5 text-sm bg-white focus:ring-blue-500">
                   <option disabled value="">Select a Trainer/Assessor...</option>
                   <option v-for="a in eligibleAssessors" :key="a.id" :value="a.id">{{ a.full_name }} ({{ a.designation }})</option>
                 </select>
                 <div v-if="eligibleAssessors.length === 0" class="text-xs text-red-600 mb-2 font-bold">No eligible trainers found for this competency.</div>
                 <div class="flex flex-wrap gap-2">
-                  <button @click="submitPlanLog(comp.id, true)" :disabled="!newPlanLog.patient_reference" class="bg-gray-200 hover:bg-gray-300 text-gray-800 font-medium py-1.5 px-3 rounded text-sm disabled:opacity-50 shadow-sm transition border border-gray-300">Save Draft</button>
-                  <button @click="submitPlanLog(comp.id, false)" :disabled="!newPlanLog.patient_reference || !newPlanLog.assigned_assessor_id" class="bg-blue-600 hover:bg-blue-700 text-white font-medium py-1.5 px-3 rounded text-sm disabled:opacity-50 shadow-sm transition">Submit for Review</button>
-                  <button v-if="editingPlanLogId" @click="cancelEditPlanLog" class="bg-gray-400 hover:bg-gray-500 text-white font-medium py-1.5 px-3 rounded text-sm transition shadow-sm ml-auto">Cancel Edit</button>
+                  <button @click="submitPlanLog(comp.id, true)" :disabled="!newPlanLog.patient_reference || isUploadingLogImage" class="bg-gray-200 hover:bg-gray-300 text-gray-800 font-medium py-1.5 px-3 rounded text-sm disabled:opacity-50 shadow-sm transition border border-gray-300">Save Draft</button>
+                  <button @click="submitPlanLog(comp.id, false)" :disabled="!newPlanLog.patient_reference || !newPlanLog.assigned_assessor_id || isUploadingLogImage" class="bg-blue-600 hover:bg-blue-700 text-white font-medium py-1.5 px-3 rounded text-sm disabled:opacity-50 shadow-sm transition">Save for Reviewer</button>
                 </div>
               </div>
             </div>
@@ -2638,33 +2733,38 @@
                         </span>
                         <span v-else class="text-xs text-gray-400 italic">Not scored yet</span>
                       </div>
-                      <div>
-                        <span class="font-bold text-gray-700 text-[11px] uppercase tracking-wide">Trainee Reflective Notes:</span>
-                        <p class="bg-gray-50 p-2 border border-gray-200 rounded text-gray-800 mt-1 whitespace-pre-wrap">{{ log.trainee_comments || 'No reflective notes provided.' }}</p>
-                      </div>
-                      <div v-if="log.assessor_comments" class="bg-slate-50/80 p-2.5 border border-slate-200 rounded-lg">
+                      <div class="bg-slate-50/80 p-2.5 border border-slate-200 rounded-lg">
                         <div class="flex justify-between items-center mb-2">
                           <span class="font-bold text-slate-800 text-[11px] uppercase tracking-wide flex items-center gap-1.5">
                             <svg class="w-3.5 h-3.5 text-blue-600" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 10h.01M12 10h.01M16 10h.01M9 16H5a2 2 0 01-2-2V6a2 2 0 012-2h14a2 2 0 012 2v8a2 2 0 01-2 2h-5l-5 5v-5z"></path></svg>
-                            Trainer Feedback & Notes Trail
+                            Case Notes &amp; Feedback Trail
                           </span>
                         </div>
-                        <div class="space-y-2">
-                          <div v-for="(block, bIdx) in parseCommentBlocks(log.assessor_comments)" :key="bIdx" class="bg-white p-2.5 rounded border border-gray-200 shadow-sm text-xs">
+                        <div v-if="buildLogConversationTimeline(log, { traineeName: selectedCell?.user?.full_name }).length > 0" class="space-y-2">
+                          <div v-for="(entry, eIdx) in buildLogConversationTimeline(log, { traineeName: selectedCell?.user?.full_name })" :key="eIdx"
+                               :class="entry.role === 'trainee' ? 'bg-blue-50/40 border-blue-200/80' : 'bg-white border-gray-200'"
+                               class="p-2.5 rounded border shadow-sm text-xs">
                             <div class="flex flex-wrap items-center justify-between gap-1 mb-1 pb-1 border-b border-gray-100 text-[11px]">
-                              <span class="font-bold text-blue-900 flex items-center gap-1">
-                                <span>👤</span> {{ block.trainer }}
+                              <span :class="entry.role === 'trainee' ? 'text-indigo-900' : 'text-blue-900'" class="font-bold flex items-center gap-1.5">
+                                <span>{{ entry.role === 'trainee' ? '🎓' : '👤' }}</span>
+                                <span>{{ entry.author }}</span>
+                                <span :class="entry.role === 'trainee' ? 'bg-indigo-100 text-indigo-800 border-indigo-200' : 'bg-slate-100 text-slate-700 border-slate-200'" class="text-[10px] font-semibold px-1.5 py-0.2 rounded border">{{ entry.label }}</span>
                               </span>
                               <div class="flex items-center gap-1.5 flex-wrap">
-                                <span v-if="block.supervision" class="font-semibold text-emerald-800 bg-emerald-50 border border-emerald-200 px-1.5 py-0.2 rounded text-[10px]">{{ block.supervision }}</span>
-                                <span v-if="block.date" class="text-gray-500 font-medium bg-gray-100 px-1.5 py-0.2 rounded text-[10px]">🕒 {{ block.date }}</span>
+                                <span v-if="entry.supervision" class="font-semibold text-emerald-800 bg-emerald-50 border border-emerald-200 px-1.5 py-0.2 rounded text-[10px]">{{ entry.supervision }}</span>
+                                <span v-if="entry.date" class="text-gray-500 font-medium bg-gray-100 px-1.5 py-0.2 rounded text-[10px]">🕒 {{ entry.date }}<span v-if="entry.editedDate || entry.isEdited" class="text-amber-700 ml-1 italic">(edited)</span></span>
                               </div>
                             </div>
-                            <div class="text-gray-800 whitespace-pre-wrap leading-relaxed">{{ block.content }}</div>
+                            <div v-if="entry.text" class="text-gray-800 whitespace-pre-wrap leading-relaxed">{{ entry.text }}</div>
+                            <div v-if="entry.images && entry.images.length > 0" class="mt-2 flex flex-wrap gap-2">
+                              <button v-for="(img, imgIdx) in entry.images" :key="imgIdx" type="button" @click.stop="openImagePreview(img.url, img.name)" class="group relative block border border-gray-200 rounded overflow-hidden bg-gray-100 hover:border-blue-400 transition shadow-2xs" :title="'Click to view ' + img.name">
+                                <img :src="img.url" :alt="img.name" class="h-24 w-auto max-w-[180px] object-cover group-hover:opacity-90 transition" loading="lazy" />
+                              </button>
+                            </div>
                           </div>
                         </div>
+                        <div v-else class="text-[11px] text-gray-400 italic">No reflective notes or feedback recorded yet.</div>
                       </div>
-                      <div v-else class="text-[11px] text-gray-400 italic">No trainer feedback recorded yet.</div>
 
                       <!-- Assessor Review & Completion Audit (Only visible when logged in as an Assessor) -->
                       <div v-if="(isAssessorForSelected || user.is_admin || user.is_superuser) && log.reviewed_at" class="border-t border-gray-100 pt-2 mt-0.5 flex flex-wrap items-center justify-between text-[11px] text-gray-500 bg-gray-50/90 px-2.5 py-1.5 rounded">
@@ -3191,6 +3291,22 @@
       </div>
     </div>
 
+    <!-- Image Attachment Lightbox Modal -->
+    <div v-if="imagePreviewModal.isOpen" @click.self="closeImagePreview" class="fixed inset-0 bg-gray-950 bg-opacity-85 flex items-center justify-center z-[115] p-4">
+      <div class="bg-white rounded-xl shadow-2xl max-w-4xl max-h-[92vh] w-auto overflow-hidden flex flex-col border border-gray-200">
+        <div class="flex items-center justify-between gap-4 px-4 py-2.5 bg-gray-50 border-b border-gray-200">
+          <span class="text-xs font-semibold text-gray-700 truncate max-w-md">{{ imagePreviewModal.name || 'Attached Image' }}</span>
+          <div class="flex items-center gap-3 shrink-0">
+            <a :href="imagePreviewModal.url" target="_blank" rel="noopener noreferrer" class="text-xs font-semibold text-blue-600 hover:underline">Open Full Size &nearr;</a>
+            <button type="button" @click="closeImagePreview" class="text-gray-500 hover:text-gray-800 text-lg font-bold leading-none px-1">&times;</button>
+          </div>
+        </div>
+        <div class="p-3 bg-gray-900 flex items-center justify-center overflow-auto max-h-[82vh]">
+          <img :src="imagePreviewModal.url" :alt="imagePreviewModal.name" class="max-w-full max-h-[78vh] object-contain rounded" />
+        </div>
+      </div>
+    </div>
+
     <!-- Global Progress Indicator for Section Switches and Async Tasks -->
     <div v-if="sectionSwitchProgress.active" class="fixed inset-0 bg-gray-900/60 backdrop-blur-[1px] flex items-center justify-center z-[110] p-4 transition-opacity">
       <div class="bg-white rounded-xl shadow-2xl p-5 w-full max-w-sm flex items-center gap-4 border border-gray-100">
@@ -3317,7 +3433,7 @@
                   <span class="text-[10px] text-gray-500 font-normal ml-1">({{ comp.leaderboard_basis === 'logbook' ? 'Logs' : 'QA' }})</span>
                 </td>
                 <td class="px-3 py-2 text-center font-medium">
-                  <span :class="comp.days_display && comp.days_display.includes('progress') ? 'text-amber-700' : 'text-gray-800'">
+                  <span :class="comp.days_display === 'Admin Override' ? 'text-gray-400 italic text-[11px]' : (comp.days_display && comp.days_display.includes('progress') ? 'text-amber-700' : 'text-gray-800')">
                     {{ comp.days_display }}
                   </span>
                 </td>
@@ -3590,7 +3706,7 @@
                         <span class="text-[10px] text-gray-500 font-normal ml-1">({{ userSummary.leaderboard_basis === 'logbook' ? 'Logs' : 'QA' }})</span>
                       </td>
                       <td class="px-3 py-2 text-center font-medium">
-                        <span :class="userSummary.days_display && userSummary.days_display.includes('progress') ? 'text-amber-700' : 'text-gray-800'">
+                        <span :class="userSummary.days_display === 'Admin Override' ? 'text-gray-400 italic text-[11px]' : (userSummary.days_display && userSummary.days_display.includes('progress') ? 'text-amber-700' : 'text-gray-800')">
                           {{ userSummary.days_display }}
                         </span>
                       </td>
@@ -4160,7 +4276,7 @@
                       <span class="text-[10px] text-gray-500 font-normal ml-1">({{ comp.leaderboard_basis === 'logbook' ? 'Logs' : 'QA' }})</span>
                     </td>
                     <td class="px-3 py-2 text-center font-medium">
-                      <span :class="comp.days_display.includes('progress') ? 'text-amber-700' : 'text-gray-800'">
+                      <span :class="comp.days_display === 'Admin Override' ? 'text-gray-400 italic text-[11px]' : (comp.days_display && comp.days_display.includes('progress') ? 'text-amber-700' : 'text-gray-800')">
                         {{ comp.days_display }}
                       </span>
                     </td>
@@ -4291,7 +4407,7 @@
         <img src="compass-logo.png" alt="Compass Logo" class="h-11 w-auto object-contain bg-white cursor-pointer hover:opacity-80 transition transform hover:scale-105" @click="showAboutModal = true" title="About Compass & Release Notes">
       </div>
       <div class="flex-1 text-center sm:text-right">
-        James Burnley v2.9
+        James Burnley v2.91
       </div>
     </div>
 
@@ -4308,40 +4424,70 @@
             <span v-if="formatDuration(activeLogReview.created_at, activeLogReview.reviewed_at)" class="text-blue-700 text-xs font-semibold ml-1">({{ formatDuration(activeLogReview.created_at, activeLogReview.reviewed_at) }} turnaround)</span>
           </template>
         </div>
+        <!-- Chronological Trainee Notes & Feedback Trail -->
         <div class="mb-4">
-          <label class="block text-xs font-bold text-gray-600 uppercase mb-1">Trainee Reflective Notes</label>
-          <p class="bg-white p-3 border border-gray-200 rounded text-gray-700 shadow-inner text-sm whitespace-pre-wrap">{{ activeLogReview.trainee_comments }}</p>
-        </div>
-
-        <!-- Other Trainers' Feedback Trail if exists -->
-        <div v-if="activeLogReview.otherFeedbackBlocks && activeLogReview.otherFeedbackBlocks.length > 0" class="mb-4">
           <label class="block text-xs font-bold text-gray-700 uppercase mb-1.5 flex items-center gap-1.5">
-            <svg class="w-3.5 h-3.5 text-blue-600" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z"></path></svg>
-            Previous Trainer Feedback Trail
+            <svg class="w-3.5 h-3.5 text-blue-600" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 10h.01M12 10h.01M16 10h.01M9 16H5a2 2 0 01-2-2V6a2 2 0 012-2h14a2 2 0 012 2v8a2 2 0 01-2 2h-5l-5 5v-5z"></path></svg>
+            Case Notes &amp; Feedback Trail
           </label>
-          <div class="space-y-2">
-            <div v-for="(block, bIdx) in activeLogReview.otherFeedbackBlocks" :key="bIdx" class="bg-slate-50 p-2.5 border border-slate-200 rounded-lg shadow-sm text-xs">
+          <div v-if="buildLogConversationTimeline(activeLogReview, { traineeName: activeLogReview.trainee_name }).length > 0" class="space-y-2 max-h-64 overflow-y-auto pr-1">
+            <div v-for="(entry, eIdx) in buildLogConversationTimeline(activeLogReview, { traineeName: activeLogReview.trainee_name })" :key="eIdx"
+                 :class="[
+                   entry.role === 'trainee' ? 'bg-blue-50/40 border-blue-200/80' : 'bg-slate-50 border-slate-200',
+                   (entry.role === 'trainer' && activeLogReview.editingBlockIndex === entry.blockIndex) ? 'ring-2 ring-amber-400 border-amber-400 bg-amber-50/40' : ''
+                 ]"
+                 class="p-2.5 border rounded-lg shadow-sm text-xs transition">
               <div class="flex flex-wrap items-center justify-between gap-1 mb-1 pb-1 border-b border-gray-200/60 text-[11px]">
-                <span class="font-bold text-blue-900 flex items-center gap-1">
-                  <span>👤</span> {{ block.trainer }}
+                <span :class="entry.role === 'trainee' ? 'text-indigo-900' : 'text-blue-900'" class="font-bold flex items-center gap-1.5">
+                  <span>{{ entry.role === 'trainee' ? '🎓' : '👤' }}</span>
+                  <span>{{ entry.author }}</span>
+                  <span :class="entry.role === 'trainee' ? 'bg-indigo-100 text-indigo-800 border-indigo-200' : 'bg-slate-100 text-slate-700 border-slate-200'" class="text-[10px] font-semibold px-1.5 py-0.2 rounded border">{{ entry.label }}</span>
                 </span>
                 <div class="flex items-center gap-1.5 flex-wrap">
-                  <span v-if="block.supervision" class="font-semibold text-emerald-800 bg-emerald-50 border border-emerald-200 px-1.5 py-0.2 rounded text-[10px]">{{ block.supervision }}</span>
-                  <span v-if="block.date" class="text-gray-500 font-medium bg-gray-100 px-1.5 py-0.2 rounded text-[10px]">🕒 {{ block.date }}</span>
+                  <span v-if="entry.supervision" class="font-semibold text-emerald-800 bg-emerald-50 border border-emerald-200 px-1.5 py-0.2 rounded text-[10px]">{{ entry.supervision }}</span>
+                  <span v-if="entry.date" class="text-gray-500 font-medium bg-gray-100 px-1.5 py-0.2 rounded text-[10px]">🕒 {{ entry.date }}<span v-if="entry.editedDate || entry.isEdited" class="text-amber-700 ml-1 italic">(edited)</span></span>
+                  <template v-if="entry.role === 'trainer' && canEditTrainerComment(entry)">
+                    <button type="button"
+                            @click.stop="activeLogReview.editingBlockIndex === entry.blockIndex ? cancelEditTrainerComment() : startEditTrainerComment(entry)"
+                            :class="activeLogReview.editingBlockIndex === entry.blockIndex ? 'bg-amber-200 text-amber-900 border-amber-300' : 'bg-white hover:bg-blue-50 text-blue-700 border-blue-200'"
+                            class="text-[10px] font-semibold px-1.5 py-0.5 rounded border transition cursor-pointer"
+                            title="Edit this specific comment">
+                      {{ activeLogReview.editingBlockIndex === entry.blockIndex ? 'Editing...' : '✏️ Edit' }}
+                    </button>
+                    <button type="button"
+                            @click.stop="deleteTrainerComment(entry)"
+                            class="text-[10px] font-semibold px-1.5 py-0.5 rounded border bg-white hover:bg-red-50 text-red-600 border-red-200 transition cursor-pointer"
+                            title="Delete this comment">
+                      🗑️ Delete
+                    </button>
+                  </template>
                 </div>
               </div>
-              <div class="whitespace-pre-wrap text-gray-800 leading-relaxed font-sans">{{ block.content }}</div>
+              <div v-if="entry.text" class="whitespace-pre-wrap text-gray-800 leading-relaxed font-sans">{{ entry.text }}</div>
+              <div v-if="entry.images && entry.images.length > 0" class="mt-2 flex flex-wrap gap-2">
+                <button v-for="(img, imgIdx) in entry.images" :key="imgIdx" type="button" @click.stop="openImagePreview(img.url, img.name)" class="group relative block border border-gray-200 rounded overflow-hidden bg-gray-100 hover:border-blue-400 transition shadow-2xs" :title="'Click to view ' + img.name">
+                  <img :src="img.url" :alt="img.name" class="h-24 w-auto max-w-[180px] object-cover group-hover:opacity-90 transition" loading="lazy" />
+                </button>
+              </div>
             </div>
           </div>
+          <p v-else class="bg-white p-3 border border-gray-200 rounded text-gray-400 italic text-xs">No reflective notes provided.</p>
         </div>
 
         <div class="space-y-3">
           <div>
-            <div class="flex justify-between items-center mb-1">
-              <label class="block text-sm font-semibold text-gray-700">Your Feedback / Comments</label>
-              <span v-if="activeLogReview.hasPreviousComments" class="text-xs text-amber-800 bg-amber-50 px-2 py-0.5 rounded border border-amber-200 font-medium">✏️ Editing your previous comments</span>
+            <div class="flex justify-between items-center mb-1 gap-2 flex-wrap">
+              <label class="block text-sm font-semibold text-gray-700">
+                {{ activeLogReview.editingBlockIndex !== null && activeLogReview.editingBlockIndex !== undefined ? 'Edit Selected Comment' : 'Add New Feedback / Comment' }}
+              </label>
+              <div v-if="activeLogReview.editingBlockIndex !== null && activeLogReview.editingBlockIndex !== undefined" class="flex items-center gap-2">
+                <span class="text-xs text-amber-800 bg-amber-50 px-2 py-0.5 rounded border border-amber-200 font-medium">
+                  ✏️ Editing comment from {{ activeLogReview.editingBlockDate || 'earlier' }}
+                </span>
+                <button type="button" @click="cancelEditTrainerComment" class="text-xs text-blue-600 hover:underline font-semibold">Cancel Edit</button>
+              </div>
             </div>
-            <textarea v-model="activeLogReview.review_comments" class="w-full border border-gray-300 rounded px-2.5 py-2 text-sm focus:ring-blue-500 focus:border-blue-500" placeholder="Provide feedback to the trainee or edit your comments..."></textarea>
+            <textarea v-model="activeLogReview.review_comments" class="w-full border border-gray-300 rounded px-2.5 py-2 text-sm focus:ring-blue-500 focus:border-blue-500 min-h-[85px]" :placeholder="(activeLogReview.editingBlockIndex !== null && activeLogReview.editingBlockIndex !== undefined) ? 'Edit your selected comment...' : 'Write a new feedback comment (will be added as a new timestamped entry in the timeline)...'"></textarea>
           </div>
           <div>
             <label class="block text-sm font-semibold text-gray-700 mb-1">Supervision Level <span class="text-xs text-gray-500 font-normal">(required only to complete review)</span></label>
@@ -4549,7 +4695,7 @@
         <div class="flex items-start justify-between pb-3 border-b border-gray-200">
           <div class="flex items-center gap-3">
             <img src="compass-logo.png" alt="Compass Logo" class="h-12 w-auto object-contain bg-white">
-            <span class="bg-blue-100 text-blue-800 text-xs font-bold px-2 py-0.5 rounded-full border border-blue-200">v2.9</span>
+            <span class="bg-blue-100 text-blue-800 text-xs font-bold px-2 py-0.5 rounded-full border border-blue-200">v2.91</span>
           </div>
           <button @click="showAboutModal = false" class="text-gray-400 hover:text-gray-600 font-bold text-xl leading-none px-1">&times;</button>
         </div>
@@ -4557,7 +4703,7 @@
         <div class="py-4 space-y-4 text-sm text-gray-700">
           <div class="flex items-center justify-between text-xs text-gray-700 border border-gray-200 py-2.5 px-3 bg-gray-50 rounded-lg">
             <div><strong class="text-gray-900">Author:</strong> James Burnley</div>
-            <div><strong class="text-gray-900">Release Date:</strong> 25/11/2026</div>
+            <div><strong class="text-gray-900">Release Date:</strong> 09/12/2026</div>
           </div>
 
           <!-- Nested Collapsible Version Release Notes -->
@@ -4572,19 +4718,17 @@
               </span>
             </button>
             <div v-if="showReleaseNotes" class="p-4 bg-white space-y-4 text-xs divide-y divide-gray-100 max-h-72 overflow-y-auto">
-              <!-- v2.9 -->
+              <!-- v2.91 -->
               <div class="pt-1 first:pt-0">
                 <div class="flex items-center justify-between mb-1.5">
-                  <span class="font-bold text-blue-900 text-sm">Release v2.9 (Current)</span>
+                  <span class="font-bold text-blue-900 text-sm">Release v2.91 (Current)</span>
                   <span class="text-[10px] bg-blue-50 text-blue-700 px-2 py-0.5 rounded-full font-semibold border border-blue-200">Latest</span>
                 </div>
                 <ul class="list-disc pl-5 space-y-1 text-gray-600 mb-3">
-                  <li><strong>Compass Rebranding:</strong> Updated branding, application name and visual identity to Compass with refreshed layout and prominent logo placement.</li>
-                  <li><strong>Per-Competency Leaderboard Basis:</strong> Enabled individual competencies to be customized as Logbook or QA records independently from section defaults, with dynamic system-wide links.</li>
-                  <li><strong>Overhauled User Analysis Workspace:</strong> Transformed self-evaluation analysis into a full User Analysis dashboard featuring an Active Competencies Overview table with sorting across 8 key metrics and status filtering.</li>
-                  <li><strong>Active Competencies Search &amp; Direct Access:</strong> Real-time search filter by category or competency name, and direct one-click status badge interaction to launch competency splash modals.</li>
-                  <li><strong>Chronological Assessment Records History:</strong> Dedicated assessment history table tracking candidate progress, assessor feedback, concessions, and outcomes in date order.</li>
-                  <li><strong>Accurate Last Interaction Tracking:</strong> Re-engineered interaction tracking capturing real user activity (prerequisites, case logs, evaluations, quizzes, file uploads, QA tests, sign-offs) while omitting automated initial progress timestamps.</li>
+                  <li><strong>Logbook Image Paste &amp; Attachments:</strong> Paste screenshots directly (Ctrl+V) or attach image files to case log entries with inline thumbnail previews and full-size lightbox viewer.</li>
+                  <li><strong>Chronological Case Notes &amp; Feedback Trail:</strong> Unified timeline displaying trainee entries, trainer feedback, trainee responses, and supervision scores in chronological order, with per-comment edit and delete controls for both trainees and trainers plus inline log editing.</li>
+                  <li><strong>Session Reliability &amp; Statistics Accuracy:</strong> Removed login timeout with clear not-logged-in warnings, accurate section-wide pending review log counts, and exclusion of admin overrides and archived users from time-to-achieve statistics.</li>
+                  <li><strong>Compass Rebranding &amp; User Analysis:</strong> Per-competency leaderboard basis, overhauled User Analysis workspace, category/competency records overviews, and accurate last interaction tracking.</li>
                 </ul>
               </div>
               <!-- v2.8 -->
@@ -5138,6 +5282,8 @@
           if (e.key === 'Escape') {
             if (notLoggedInWarning.value.isOpen) {
               closeNotLoggedInWarning();
+            } else if (imagePreviewModal.value.isOpen) {
+              closeImagePreview();
             } else if (userTimingModal.value.isOpen) {
               closeUserTimingModal();
             } else if (statCompModal.value.isOpen) {
@@ -5230,6 +5376,23 @@
         const showUnsavedReviewPrompt = ref(false);
         const editingPlanLogId = ref(null);
         const editingPlanLogAssessorComments = ref('');
+        const editingPlanLogOriginalComments = ref('');
+        const editingPlanLogOriginalStatus = ref('');
+        const editingPlanLogOriginalCreatedAt = ref('');
+        const editingTraineeBlockIndex = ref(null);
+        const editingTraineeBlockDate = ref('');
+        const newPlanLogImages = ref([]);
+        const isUploadingLogImage = ref(false);
+        const imagePreviewModal = ref({ isOpen: false, url: '', name: '' });
+
+        const openImagePreview = (url, name = '') => {
+          if (!url) return;
+          imagePreviewModal.value = { isOpen: true, url, name };
+        };
+
+        const closeImagePreview = () => {
+          imagePreviewModal.value = { isOpen: false, url: '', name: '' };
+        };
         const activeLogbookCompId = ref(null);
         const activeLogbookMode = ref(null);
 
@@ -6329,7 +6492,68 @@
             }, { t: 0, m: 0, a: 0, c: 0, x: 0 });
         });
 
+        const allSectionPendingLogsCount = ref(null);
+        let pendingLogsFetchSeq = 0;
+
+        const fetchSectionPendingLogsCount = async () => {
+          if (!token.value || !user.value || !(user.value.is_admin || user.value.is_superuser)) return;
+          const targetDb = selectedDb.value;
+          const seq = ++pendingLogsFetchSeq;
+          try {
+            const headers = getHeaders();
+            let comps = competencies.value;
+            if (!Array.isArray(comps) || comps.length === 0) {
+              const cRes = await fetch('/api/competencies', { headers });
+              if (cRes.ok) comps = await cRes.json();
+            }
+            if (!Array.isArray(comps)) comps = [];
+            if (seq !== pendingLogsFetchSeq || selectedDb.value !== targetDb || !token.value) return;
+
+            const pairs = [];
+            const batchSize = 15;
+            for (let i = 0; i < comps.length; i += batchSize) {
+              if (seq !== pendingLogsFetchSeq || selectedDb.value !== targetDb || !token.value) return;
+              const batch = comps.slice(i, i + batchSize);
+              const impacts = await Promise.all(
+                batch.map(c => fetch(`/api/competencies/${c.id}/impact`, { headers }).then(r => r.ok ? r.json() : null).catch(() => null))
+              );
+              impacts.forEach((imp, idx) => {
+                if (imp && imp.planLogCount > 0 && Array.isArray(imp.affectedUsers)) {
+                  imp.affectedUsers.forEach(u => {
+                    if (u.plan_logs_count > 0) {
+                      pairs.push({ compId: batch[idx].id, userId: u.id });
+                    }
+                  });
+                }
+              });
+            }
+
+            let pendingCount = 0;
+            for (let i = 0; i < pairs.length; i += batchSize) {
+              if (seq !== pendingLogsFetchSeq || selectedDb.value !== targetDb || !token.value) return;
+              const batch = pairs.slice(i, i + batchSize);
+              const logsList = await Promise.all(
+                batch.map(p => fetch(`/api/competency/${p.compId}/planning-logs?user_id=${p.userId}`, { headers }).then(r => r.ok ? r.json() : []).catch(() => []))
+              );
+              logsList.forEach(logs => {
+                if (Array.isArray(logs)) {
+                  pendingCount += logs.filter(l => l && l.status === 'Pending_Review').length;
+                }
+              });
+            }
+
+            if (seq === pendingLogsFetchSeq && selectedDb.value === targetDb && token.value) {
+              allSectionPendingLogsCount.value = pendingCount;
+            }
+          } catch (e) {
+            console.error('Error computing section pending logs count:', e);
+          }
+        };
+
         const sectionPendingLogsCount = computed(() => {
+            if (allSectionPendingLogsCount.value !== null) {
+                return allSectionPendingLogsCount.value;
+            }
             return totalTrainableLogsCount.value || 0;
         });
 
@@ -6440,10 +6664,162 @@
           else { statCompSortCol.value = col; statCompSortDir.value = 1; }
         };
 
+        const statAuditLogs = ref([]);
+        let statAuditFetchSeq = 0;
+
+        const fetchStatAuditLogs = async () => {
+          if (!token.value || !user.value || !user.value.is_superuser) return;
+          const targetDb = selectedDb.value;
+          const seq = ++statAuditFetchSeq;
+          try {
+            const res = await fetch('/api/admin/audit-logs?limit=100000', { headers: getHeaders() });
+            if (res.ok && seq === statAuditFetchSeq && selectedDb.value === targetDb && token.value) {
+              const data = await res.json();
+              statAuditLogs.value = Array.isArray(data) ? data : [];
+            }
+          } catch (e) {
+            console.error('Error fetching statistics audit logs:', e);
+          }
+        };
+
+        // Determine (user_id, competency_id) pairs whose current C/X sign-off originated from an Admin Override or Legacy Bulk Sign-Off
+        const adminOverrideProgressKeys = computed(() => {
+          const overrideKeys = new Set();
+          const byPair = {};
+          (statAuditLogs.value || []).forEach(a => {
+            if (!a || !a.target_user_id || !a.competency_id) return;
+            const k = `${a.target_user_id}_${a.competency_id}`;
+            if (!byPair[k]) byPair[k] = [];
+            byPair[k].push(a);
+          });
+          Object.entries(byPair).forEach(([k, evs]) => {
+            evs.sort((a, b) => (a.id || 0) - (b.id || 0));
+            let overridden = false;
+            evs.forEach(ev => {
+              const act = (ev.action_type || '').toUpperCase();
+              const ns = (ev.new_status || '').toLowerCase();
+              if (
+                ['DEMOTED_TO_T', 'REVERTED_TO_T', 'REQUESTED_REASSESSMENT', 'REOPENED_BY_ADMIN'].includes(act) ||
+                ((act === 'ADMIN_FORCE_STATUS' || act === 'ASSESSOR_FORCE_STATUS') && ns === 't')
+              ) {
+                overridden = false;
+              } else if (
+                act === 'LEGACY_BULK_SIGNOFF' ||
+                ((act === 'ADMIN_FORCE_STATUS' || act === 'ASSESSOR_FORCE_STATUS') && ['c', 'x', 'x+'].includes(ns))
+              ) {
+                overridden = true;
+              }
+            });
+            if (overridden) overrideKeys.add(k);
+          });
+          return overrideKeys;
+        });
+
+        const isAdminOverrideSignoff = (prog) => {
+          if (!prog) return false;
+          if (prog.is_admin_override === 1 || prog.is_admin_override === true || prog.is_admin_override === '1') return true;
+          if (prog.assessor_id === 18) return true;
+          const st = (prog.current_status || '').toLowerCase();
+          if (!prog.assessor_id && ['c', 'x', 'x+'].includes(st)) return true;
+          if (adminOverrideProgressKeys.value.has(`${prog.user_id}_${prog.competency_id}`)) return true;
+          return false;
+        };
+
+        const applyOverrideSanitizationToCompSummary = (compId, summaryList) => {
+          if (!Array.isArray(summaryList)) return summaryList;
+          summaryList.forEach(u => {
+            const p = (progress.value || []).find(pr => pr.user_id === u.userId && pr.competency_id === compId);
+            if (['C', 'X', 'X+'].includes((u.status || '').toUpperCase()) && isAdminOverrideSignoff(p)) {
+              u.days_value = null;
+              u.days_display = 'Admin Override';
+              u.is_admin_override = true;
+            }
+          });
+          return summaryList;
+        };
+
+        const applyOverrideSanitizationToCategorySummary = (summaryList) => {
+          if (!Array.isArray(summaryList)) return summaryList;
+          summaryList.forEach(u => {
+            const comps = Array.isArray(u.competencies) ? u.competencies : [];
+            let allCompetent = comps.length > 0;
+            let nonOverrideCompEarliestStart = null;
+            let nonOverrideCompLatestSign = null;
+            let hasNonOverrideCompetent = false;
+            let anyInProgressEarliestStart = null;
+
+            comps.forEach(comp => {
+              const p = (progress.value || []).find(pr => pr.user_id === u.userId && pr.competency_id === comp.id);
+              const isCompStatus = ['C', 'X', 'X+'].includes((comp.status || '').toUpperCase());
+              if (!isCompStatus) allCompetent = false;
+
+              const isOverride = isCompStatus && isAdminOverrideSignoff(p);
+              if (isOverride) {
+                comp.days_value = null;
+                comp.days_display = 'Admin Override';
+                comp.is_admin_override = true;
+              } else {
+                if (isCompStatus) {
+                  hasNonOverrideCompetent = true;
+                  if (p?.date_started) {
+                    const ts = new Date(p.date_started).getTime();
+                    if (!isNaN(ts) && (!nonOverrideCompEarliestStart || ts < nonOverrideCompEarliestStart)) nonOverrideCompEarliestStart = ts;
+                  }
+                  if (p?.date_signed_off) {
+                    const tSign = new Date(p.date_signed_off).getTime();
+                    if (!isNaN(tSign) && (!nonOverrideCompLatestSign || tSign > nonOverrideCompLatestSign)) nonOverrideCompLatestSign = tSign;
+                  }
+                }
+                if (p?.date_started) {
+                  const ts = new Date(p.date_started).getTime();
+                  if (!isNaN(ts) && (!anyInProgressEarliestStart || ts < anyInProgressEarliestStart)) anyInProgressEarliestStart = ts;
+                }
+              }
+            });
+
+            if (allCompetent) {
+              if (!hasNonOverrideCompetent) {
+                u.days_value = null;
+                u.days_display = 'Admin Override';
+                u.is_admin_override = true;
+              } else if (nonOverrideCompEarliestStart && nonOverrideCompLatestSign && nonOverrideCompLatestSign >= nonOverrideCompEarliestStart) {
+                const days = Math.round((nonOverrideCompLatestSign - nonOverrideCompEarliestStart) / 86400000);
+                u.days_value = days;
+                u.days_display = `${days} days`;
+              } else {
+                u.days_value = null;
+                u.days_display = '-';
+              }
+            } else if (anyInProgressEarliestStart) {
+              const days = Math.max(0, Math.round((Date.now() - anyInProgressEarliestStart) / 86400000));
+              u.days_value = days;
+              u.days_display = `${days} days (in progress)`;
+            } else {
+              u.days_value = null;
+              u.days_display = '-';
+            }
+          });
+          return summaryList;
+        };
+
+        const applyOverrideSanitizationToUserAnalysis = (targetUserId, data) => {
+          if (!data || !Array.isArray(data.competencies)) return data;
+          data.competencies.forEach(comp => {
+            const p = (progress.value || []).find(pr => pr.user_id === targetUserId && pr.competency_id === comp.id);
+            if (['C', 'X', 'X+'].includes((comp.status || '').toUpperCase()) && isAdminOverrideSignoff(p)) {
+              comp.days_value = null;
+              comp.days_display = 'Admin Override';
+              comp.is_admin_override = true;
+            }
+          });
+          return data;
+        };
+
         const statCompetencies = computed(() => {
           if (!statistics.value) return [];
           let comps = competencies.value.map(c => {
             const applicableUsers = activeUsers.value.filter(u => isApplicable(u, c));
+            const applicableUserIds = new Set(applicableUsers.map(u => u.id));
             const stats = { t: 0, m: 0, a: 0, c: 0, x: 0 };
             let totalTimeMs = 0;
             let timeCount = 0;
@@ -6460,9 +6836,9 @@
             });
             
             (progress.value || []).forEach(p => {
-              if (p.competency_id === c.id && ['c', 'x'].includes(p.current_status)) {
-                // Ensure average time taken does not include users signed off via admin override
-                if (!p.is_admin_override && p.assessor_id !== 18 && p.date_started && p.date_signed_off) {
+              if (p.competency_id === c.id && applicableUserIds.has(p.user_id) && ['c', 'x'].includes(p.current_status)) {
+                // Ensure average time taken excludes admin overrides, legacy sign-offs, and archived/non-applicable users
+                if (!isAdminOverrideSignoff(p) && p.date_started && p.date_signed_off) {
                   const t1 = new Date(p.date_started).getTime();
                   const t2 = new Date(p.date_signed_off).getTime();
                   if (!isNaN(t1) && !isNaN(t2) && t2 >= t1) {
@@ -6861,7 +7237,7 @@
 
         const userTimeTakenDays = computed(() => {
           const p = userProgressRecord.value;
-          if (!p || !['c', 'x'].includes(p.current_status) || !p.date_started || !p.date_signed_off) {
+          if (!p || !['c', 'x'].includes(p.current_status) || isAdminOverrideSignoff(p) || !p.date_started || !p.date_signed_off) {
             return null;
           }
           const d1 = new Date(p.date_started).getTime();
@@ -6874,6 +7250,9 @@
           const p = userProgressRecord.value;
           if (!p) return 'N/A';
           if (['c', 'x'].includes(p.current_status)) {
+            if (isAdminOverrideSignoff(p)) {
+              return 'Admin Override';
+            }
             if (userTimeTakenDays.value !== null) {
               return `${userTimeTakenDays.value} day${userTimeTakenDays.value !== 1 ? 's' : ''}`;
             }
@@ -6890,16 +7269,17 @@
           return '0 days';
         });
 
-        // Cohort average time to achieve competency (excluding admin overrides)
+        // Cohort average time to achieve competency (excluding admin overrides and inactive users)
         const compAchieveStats = computed(() => {
           const comp = statCompModal.value.competency;
           if (!comp) return { avgDays: null, count: 0, minDays: null };
+          const activeUserIds = new Set((activeUsers.value || []).map(u => u.id));
           let totalDays = 0;
           let count = 0;
           let minDays = null;
           (progress.value || []).forEach(p => {
-            if (p.competency_id === comp.id && ['c', 'x'].includes(p.current_status)) {
-              if (p.is_admin_override || p.assessor_id === 18) return; // Exclude admin overrides
+            if (p.competency_id === comp.id && activeUserIds.has(p.user_id) && ['c', 'x'].includes(p.current_status)) {
+              if (isAdminOverrideSignoff(p)) return; // Exclude admin overrides & legacy sign-offs
               if (p.date_started && p.date_signed_off) {
                 const d1 = new Date(p.date_started).getTime();
                 const d2 = new Date(p.date_signed_off).getTime();
@@ -6970,7 +7350,7 @@
               badgeClass: 'bg-amber-100 text-amber-800 border border-amber-200' 
             };
           }
-          if (p.is_admin_override || p.assessor_id === 18) {
+          if (isAdminOverrideSignoff(p)) {
             return { text: 'Admin Override', ...getPastelTheme('neutral') };
           }
           if (userTimeTakenDays.value === null || compAchieveStats.value.avgDays === null) {
@@ -7551,7 +7931,7 @@
             const res = await fetch(`/api/user/${statUserModal.value.user.id}/analysis`, { headers: getHeaders() });
             if (res.ok) {
               const data = await res.json();
-              userAnalysisData.value = data;
+              userAnalysisData.value = applyOverrideSanitizationToUserAnalysis(statUserModal.value.user.id, data);
             }
           } catch (e) {
             console.error("Error refreshing user analysis:", e);
@@ -7612,10 +7992,13 @@
           userAnalysisData.value = { competencies: [], assessmentRecords: [] };
 
           try {
+            if (statAuditLogs.value.length === 0 && user.value?.is_superuser) {
+              await fetchStatAuditLogs();
+            }
             const res = await fetch(`/api/user/${u.id}/analysis`, { headers: getHeaders() });
             if (res.ok) {
               const data = await res.json();
-              userAnalysisData.value = data;
+              userAnalysisData.value = applyOverrideSanitizationToUserAnalysis(u.id, data);
             }
           } catch (e) {
             console.error("Error loading user analysis:", e);
@@ -7666,10 +8049,13 @@
           initializeDefaultYears();
           
           try {
+            if (statAuditLogs.value.length === 0 && user.value?.is_superuser) {
+              await fetchStatAuditLogs();
+            }
             const res = await fetch(`/api/admin/competency/${c.id}/records-summary`, { headers: getHeaders() });
             if (res.ok) {
               const data = await res.json();
-              statCompModal.value.summary = data.summary;
+              statCompModal.value.summary = applyOverrideSanitizationToCompSummary(c.id, data.summary);
               statCompModal.value.competency = { ...c, ...data.competency };
 
               // Collect years from logs & qatrackTimings
@@ -7878,10 +8264,13 @@
           initializeDefaultYears();
           
           try {
+            if (statAuditLogs.value.length === 0 && user.value?.is_superuser) {
+              await fetchStatAuditLogs();
+            }
             const res = await fetch(`/api/admin/category/records-summary?category=${encodeURIComponent(categoryName)}`, { headers: getHeaders() });
             if (res.ok) {
               const data = await res.json();
-              statCompModal.value.summary = data.summary;
+              statCompModal.value.summary = applyOverrideSanitizationToCategorySummary(data.summary);
               statCompModal.value.competency = data.competency;
 
               const yearSet = new Set(availableLeaderboardYears.value);
@@ -8235,6 +8624,10 @@
             expandedMatrixCategories.value = [];
             logbookStatusFilters.value = ['t', 'a', 'm'];
             logStatusFilter.value = 'all';
+            allSectionPendingLogsCount.value = null;
+            pendingLogsFetchSeq++;
+            statAuditLogs.value = [];
+            statAuditFetchSeq++;
 
             if (!token.value) {
               await fetchPublicSummary();
@@ -8845,7 +9238,7 @@
           const assessor = prog.assessor_id ? usersMap.value[prog.assessor_id] : null;
           const assessorName = assessor ? assessor.full_name : (prog.assessor_id === 18 ? 'System' : (prog.assessor_id ? 'Unknown' : ''));
 
-          const isAdminOverride = prog.is_admin_override === 1 || prog.is_admin_override === true || prog.is_admin_override === '1';
+          const isAdminOverride = prog.is_admin_override === 1 || prog.is_admin_override === true || prog.is_admin_override === '1' || adminOverrideProgressKeys.value.has(`${prog.user_id}_${prog.competency_id}`);
           const isLegacy = prog.assessor_id === 18 || (!prog.assessor_id && ['c', 'x'].includes(prog.current_status));
           const isLegacyAdminUser = (prog.is_admin_override === undefined || prog.is_admin_override === null) && assessor && (assessor.is_superuser || assessor.username === 'admin');
 
@@ -10390,13 +10783,304 @@
           }
         };
         
-        const submitPlanLog = async (compId, isDraft = false) => {
+        const formatCommentDateTime = (dateInput = new Date()) => {
+          let d;
+          if (dateInput instanceof Date) {
+            d = dateInput;
+          } else if (typeof dateInput === 'string' && dateInput.trim()) {
+            const s = dateInput.trim();
+            const iso = s.includes('T') ? s : s.replace(' ', 'T');
+            d = new Date(iso.endsWith('Z') || iso.includes('+') ? iso : iso);
+            if (isNaN(d.getTime())) d = new Date();
+          } else {
+            d = new Date();
+          }
+          const dateStr = d.toLocaleDateString('en-GB', { day: '2-digit', month: '2-digit', year: 'numeric' });
+          const timeStr = d.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
+          return `${dateStr}, ${timeStr}`;
+        };
+
+        const parseCommentTimestampMs = (dateStr) => {
+          if (!dateStr || typeof dateStr !== 'string') return 0;
+          const s = dateStr.trim();
+          // Match DD/MM/YYYY, HH:MM(:SS)? (en-GB format used by server & frontend)
+          const gb = s.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})[,\s]+(\d{1,2}):(\d{2})(?::(\d{2}))?/);
+          if (gb) {
+            const dt = new Date(parseInt(gb[3], 10), parseInt(gb[2], 10) - 1, parseInt(gb[1], 10), parseInt(gb[4], 10), parseInt(gb[5], 10), 0, 0);
+            return isNaN(dt.getTime()) ? 0 : dt.getTime();
+          }
+          const iso = s.includes('T') ? s : s.replace(' ', 'T');
+          const dt = new Date(iso);
+          if (isNaN(dt.getTime())) return 0;
+          // Floor to minute precision so created_at compares evenly with DD/MM/YYYY, HH:MM headers
+          return Math.floor(dt.getTime() / 60000) * 60000;
+        };
+
+        const extractCommentTextAndImages = (content) => {
+          if (!content) return { text: '', images: [] };
+          const images = [];
+          const imgRegex = /\[IMG:([^\]|]+)(?:\|([^\]]+))?\]/g;
+          const cleaned = content.replace(imgRegex, (_, url, name) => {
+            const cleanUrl = (url || '').trim();
+            const cleanName = (name || cleanUrl.split('/').pop() || 'Image').trim();
+            if (cleanUrl) images.push({ url: cleanUrl, name: decodeURIComponent(cleanName) });
+            return '';
+          });
+          return { text: cleaned.replace(/\n{3,}/g, '\n\n').trim(), images };
+        };
+
+        const parseTraineeCommentBlocks = (text, fallbackAuthor = 'Trainee', fallbackCreatedAt = '') => {
+          if (!text || !text.trim()) return [];
+          const regex = /\[Trainee\s+(entry|update|response)\s+by\s+([^\]]+?)\s+on\s+([0-9\/\-:\s,apmAPM]+?)(\s*\(edited\))?\]:\n?/gi;
+          const entries = [];
+          let match;
+          let lastIndex = 0;
+          let lastMeta = null;
+
+          while ((match = regex.exec(text)) !== null) {
+            if (lastMeta) {
+              const rawContent = text.slice(lastIndex, match.index).trim();
+              if (rawContent) {
+                const { text: cleanText, images } = extractCommentTextAndImages(rawContent);
+                if (cleanText || images.length > 0) {
+                  entries.push({ ...lastMeta, blockIndex: entries.length, text: cleanText, images, rawContent });
+                }
+              }
+            }
+            const kind = (match[1] || 'entry').toLowerCase();
+            const labelMap = { entry: 'Trainee Entry', update: 'Trainee Update', response: 'Trainee Response' };
+            lastMeta = {
+              role: 'trainee',
+              kind,
+              label: labelMap[kind] || 'Trainee Entry',
+              author: (match[2] || fallbackAuthor).trim(),
+              date: (match[3] || '').trim(),
+              isEdited: Boolean(match[4]),
+              header: match[0].trim(),
+              ts: parseCommentTimestampMs(match[3] || ''),
+              supervision: '',
+              isCompleted: false
+            };
+            lastIndex = regex.lastIndex;
+          }
+
+          if (lastMeta) {
+            const rawContent = text.slice(lastIndex).trim();
+            if (rawContent) {
+              const { text: cleanText, images } = extractCommentTextAndImages(rawContent);
+              if (cleanText || images.length > 0) {
+                entries.push({ ...lastMeta, blockIndex: entries.length, text: cleanText, images, rawContent });
+              }
+            }
+          }
+
+          if (entries.length === 0 && text.trim()) {
+            const { text: cleanText, images } = extractCommentTextAndImages(text.trim());
+            const dateStr = fallbackCreatedAt ? formatCommentDateTime(fallbackCreatedAt) : '';
+            if (cleanText || images.length > 0) {
+              entries.push({
+                role: 'trainee',
+                kind: 'entry',
+                label: 'Trainee Entry',
+                author: fallbackAuthor || 'Trainee',
+                date: dateStr,
+                isEdited: false,
+                header: dateStr ? `[Trainee entry by ${fallbackAuthor || 'Trainee'} on ${dateStr}]:` : `[Trainee entry by ${fallbackAuthor || 'Trainee'} on ${formatCommentDateTime(new Date())}]:`,
+                ts: fallbackCreatedAt ? parseCommentTimestampMs(fallbackCreatedAt) : 0,
+                supervision: '',
+                isCompleted: false,
+                blockIndex: 0,
+                text: cleanText,
+                images,
+                rawContent: text.trim()
+              });
+            }
+          }
+
+          return entries;
+        };
+
+        const serializeTraineeBlocks = (blocks) => {
+          return (blocks || [])
+            .filter(b => b && (b.rawContent || '').trim())
+            .map(b => {
+              const editedSuffix = b.isEdited ? ' (edited)' : '';
+              const header = `[Trainee ${b.kind || 'entry'} by ${b.author || 'Trainee'} on ${b.date || formatCommentDateTime(new Date())}${editedSuffix}]:`;
+              return `${header}\n${b.rawContent.trim()}`;
+            })
+            .join('\n\n');
+        };
+
+        const buildLogConversationTimeline = (log, options = {}) => {
+          if (!log) return [];
+          const traineeName = options.traineeName ||
+            log.trainee_name ||
+            (user.value && log.trainee_id && Number(user.value.id) === Number(log.trainee_id) ? (user.value.full_name || user.value.username) : '') ||
+            (log.trainee_id ? getUserName(log.trainee_id) : '') ||
+            'Trainee';
+
+          const traineeEntries = parseTraineeCommentBlocks(log.trainee_comments || '', traineeName, log.created_at || '');
+          const rawTrainerBlocks = options.trainerBlocks !== undefined
+            ? (options.trainerBlocks || [])
+            : parseCommentBlocks(log.assessor_comments || '');
+
+          const trainerEntries = rawTrainerBlocks.map((b, bIdx) => {
+            const { text: cleanText, images } = extractCommentTextAndImages(b.content || '');
+            const isCompleted = (b.header || '').startsWith('[Completed by') || Boolean(b.supervision);
+            return {
+              role: 'trainer',
+              kind: isCompleted ? 'completed' : 'feedback',
+              label: isCompleted ? 'Review Completed' : 'Trainer Feedback',
+              author: b.trainer || 'Trainer',
+              date: b.date || '',
+              editedDate: b.editedDate || '',
+              ts: parseCommentTimestampMs(b.date || ''),
+              supervision: b.supervision || '',
+              isCompleted,
+              blockIndex: b.blockIndex !== undefined ? b.blockIndex : bIdx,
+              header: b.header || '',
+              rawContent: b.content || '',
+              text: cleanText,
+              images
+            };
+          });
+
+          const combined = [
+            ...traineeEntries.map((item, idx) => ({ ...item, _tieOrder: idx * 2 })),
+            ...trainerEntries.map((item, idx) => ({ ...item, _tieOrder: item.isCompleted ? 9999 + idx : idx * 2 + 1 }))
+          ];
+
+          combined.sort((a, b) => {
+            const tsA = a.ts || 0;
+            const tsB = b.ts || 0;
+            if (tsA !== tsB) {
+              if (tsA === 0) return -1;
+              if (tsB === 0) return 1;
+              return tsA - tsB;
+            }
+            return a._tieOrder - b._tieOrder;
+          });
+
+          return combined;
+        };
+
+        const uploadPlanLogImageFile = async (file, compId) => {
+          if (!file || !file.type || !file.type.startsWith('image/')) {
+            customAlert('Only image files can be attached to a logbook entry.', 'Invalid File');
+            return;
+          }
+          if (file.size > 15 * 1024 * 1024) {
+            customAlert('Image must be 15 MB or smaller.', 'Image Too Large');
+            return;
+          }
+          isUploadingLogImage.value = true;
           try {
+            const dataUrl = await new Promise((resolve, reject) => {
+              const reader = new FileReader();
+              reader.onload = () => resolve(reader.result);
+              reader.onerror = () => reject(new Error('Failed to read image file'));
+              reader.readAsDataURL(file);
+            });
+            const mimeExt = (file.type.split('/')[1] || 'png').replace('jpeg', 'jpg').replace(/[^a-z0-9]/gi, '').toLowerCase() || 'png';
+            const fileName = `logbook_${Date.now()}_${Math.random().toString(36).slice(2, 6)}.${mimeExt}`;
+            const res = await fetch(`/api/competency/${compId}/upload`, {
+              method: 'POST',
+              headers: getHeaders(true),
+              body: JSON.stringify({ file_name: fileName, file_data: dataUrl })
+            });
+            if (!res.ok) {
+              const errData = await res.json().catch(() => ({}));
+              throw new Error(errData.error || 'Failed to upload image');
+            }
+            const webPath = `/uploads/${encodeURIComponent(selectedDb.value)}/competency_${compId}/user_${user.value.id}/${encodeURIComponent(fileName)}`;
+            newPlanLogImages.value.push({ name: fileName, url: webPath });
+          } catch (e) {
+            customAlert(e.message || 'Failed to upload image.', 'Upload Error');
+          } finally {
+            isUploadingLogImage.value = false;
+          }
+        };
+
+        const handlePlanLogImagePaste = async (event, compId) => {
+          const items = event?.clipboardData?.items;
+          if (!items || !items.length) return;
+          const imageFiles = [];
+          for (let i = 0; i < items.length; i++) {
+            const item = items[i];
+            if (item.kind === 'file' && item.type && item.type.startsWith('image/')) {
+              const blob = item.getAsFile();
+              if (blob) imageFiles.push(blob);
+            }
+          }
+          if (imageFiles.length === 0) return;
+          event.preventDefault();
+          for (const imgFile of imageFiles) {
+            await uploadPlanLogImageFile(imgFile, compId);
+          }
+        };
+
+        const handlePlanLogImageSelect = async (event, compId) => {
+          const files = event?.target?.files;
+          if (!files || !files.length) return;
+          for (let i = 0; i < files.length; i++) {
+            await uploadPlanLogImageFile(files[i], compId);
+          }
+          event.target.value = '';
+        };
+
+        const removeNewPlanLogImage = (idx) => {
+          newPlanLogImages.value.splice(idx, 1);
+        };
+
+        const submitPlanLog = async (compId, isDraft = false) => {
+          if (isUploadingLogImage.value) return;
+          try {
+            const traineeName = user.value?.full_name || user.value?.username || 'Trainee';
+            const stamp = formatCommentDateTime(new Date());
+            const trimmedText = (newPlanLog.value.trainee_comments || '').trim();
+            const imageTokens = (newPlanLogImages.value || []).map(img => `[IMG:${img.url}|${img.name}]`);
+            const entryBody = [trimmedText, ...imageTokens].filter(Boolean).join('\n');
+
+            let finalComments = '';
+            const isEditingSpecificTraineeBlock = Boolean(editingPlanLogId.value) && editingTraineeBlockIndex.value !== null && editingTraineeBlockIndex.value !== undefined;
+            const isEditingSubmitted = Boolean(editingPlanLogId.value) && (editingPlanLogOriginalStatus.value !== 'Draft' || Boolean((editingPlanLogAssessorComments.value || '').trim()));
+
+            if (isEditingSpecificTraineeBlock) {
+              // Editing a specific existing trainee comment in place (preserving its timestamp and chronological position)
+              const blocks = parseTraineeCommentBlocks(editingPlanLogOriginalComments.value || '', traineeName, editingPlanLogOriginalCreatedAt.value || '');
+              const idx = editingTraineeBlockIndex.value;
+              if (blocks[idx]) {
+                if (entryBody) {
+                  blocks[idx] = { ...blocks[idx], rawContent: entryBody, isEdited: true };
+                } else {
+                  blocks.splice(idx, 1);
+                }
+              }
+              finalComments = serializeTraineeBlocks(blocks);
+            } else if (!isEditingSubmitted) {
+              // New log or editing an unsubmitted Draft without trainer feedback
+              finalComments = entryBody ? `[Trainee entry by ${traineeName} on ${stamp}]:\n${entryBody}` : '';
+            } else {
+              // Editing a submitted log: preserve prior chronological trail and append a new timestamped trainee entry
+              let existing = (editingPlanLogOriginalComments.value || '').trim();
+              if (existing && !/\[Trainee\s+(?:entry|update|response)\s+by\s+/i.test(existing)) {
+                const origStamp = formatCommentDateTime(editingPlanLogOriginalCreatedAt.value || new Date());
+                existing = `[Trainee entry by ${traineeName} on ${origStamp}]:\n${existing}`;
+              }
+              if (entryBody) {
+                const kind = (editingPlanLogAssessorComments.value || '').trim() ? 'response' : 'update';
+                const newBlock = `[Trainee ${kind} by ${traineeName} on ${stamp}]:\n${entryBody}`;
+                finalComments = existing ? `${existing}\n\n${newBlock}` : newBlock;
+              } else {
+                finalComments = existing;
+              }
+            }
+
             const payload = {
                competency_id: compId,
                patient_reference: newPlanLog.value.patient_reference,
                log_date: newPlanLog.value.log_date,
-               trainee_comments: newPlanLog.value.trainee_comments,
+               trainee_comments: finalComments,
                assigned_assessor_id: newPlanLog.value.assigned_assessor_id,
                is_draft: isDraft
             };
@@ -10409,7 +11093,7 @@
             const res = await fetch(url, { method, headers: getHeaders(true), body: JSON.stringify(payload) });
             if (!res.ok) throw new Error((await res.json()).error);
             
-            customAlert(isDraft ? "Draft saved successfully." : "Case log submitted successfully for review.", "Success");
+            customAlert(isDraft ? "Draft saved successfully." : "Case log saved for reviewer.", "Success");
             cancelEditPlanLog();
             await fetchMyPlanningLogs();
             await syncProgress(compId);
@@ -10498,20 +11182,120 @@
         const editPlanLog = (log) => {
           editingPlanLogId.value = log.id;
           editingPlanLogAssessorComments.value = log.assessor_comments || '';
-          newPlanLog.value = { 
+          editingPlanLogOriginalComments.value = log.trainee_comments || '';
+          editingPlanLogOriginalStatus.value = log.status || '';
+          editingPlanLogOriginalCreatedAt.value = log.created_at || '';
+          editingTraineeBlockIndex.value = null;
+          editingTraineeBlockDate.value = '';
+
+          const isUnsubmittedDraft = log.status === 'Draft' && !(log.assessor_comments && log.assessor_comments.trim());
+          if (isUnsubmittedDraft) {
+            const parsedBlocks = parseTraineeCommentBlocks(log.trainee_comments || '', user.value?.full_name || 'Trainee', log.created_at || '');
+            const draftText = parsedBlocks.map(b => b.text).filter(Boolean).join('\n\n');
+            const draftImages = parsedBlocks.flatMap(b => b.images || []);
+            newPlanLog.value = {
+              patient_reference: log.patient_reference,
+              log_date: log.log_date || new Date().toISOString().split('T')[0],
+              trainee_comments: draftText,
+              assigned_assessor_id: log.assigned_assessor_id || ''
+            };
+            newPlanLogImages.value = draftImages;
+          } else {
+            newPlanLog.value = {
+              patient_reference: log.patient_reference,
+              log_date: log.log_date || new Date().toISOString().split('T')[0],
+              trainee_comments: '',
+              assigned_assessor_id: log.assigned_assessor_id || ''
+            };
+            newPlanLogImages.value = [];
+          }
+          if (!activeLogbookViewCompIds.value.includes(log.competency_id)) {
+            activeLogbookViewCompIds.value.push(log.competency_id);
+          }
+          if (activeLogbookCompId.value === log.competency_id && activeLogbookMode.value === 'add') {
+            activeLogbookMode.value = 'view';
+          }
+          fetchEligibleAssessors(log.competency_id);
+        };
+
+        const startEditTraineeComment = (log, entry) => {
+          if (!log || !entry) return;
+          editingPlanLogId.value = log.id;
+          editingPlanLogAssessorComments.value = log.assessor_comments || '';
+          editingPlanLogOriginalComments.value = log.trainee_comments || '';
+          editingPlanLogOriginalStatus.value = log.status || '';
+          editingPlanLogOriginalCreatedAt.value = log.created_at || '';
+          editingTraineeBlockIndex.value = entry.blockIndex;
+          editingTraineeBlockDate.value = entry.date || '';
+          newPlanLog.value = {
             patient_reference: log.patient_reference,
             log_date: log.log_date || new Date().toISOString().split('T')[0],
-            trainee_comments: log.trainee_comments, 
-            assigned_assessor_id: log.assigned_assessor_id || '' 
+            trainee_comments: entry.text || '',
+            assigned_assessor_id: log.assigned_assessor_id || ''
           };
-          activeLogbookCompId.value = log.competency_id;
-          activeLogbookMode.value = 'add';
+          newPlanLogImages.value = (entry.images || []).map(img => ({ ...img }));
+          if (!activeLogbookViewCompIds.value.includes(log.competency_id)) {
+            activeLogbookViewCompIds.value.push(log.competency_id);
+          }
+          if (activeLogbookCompId.value === log.competency_id && activeLogbookMode.value === 'add') {
+            activeLogbookMode.value = 'view';
+          }
           fetchEligibleAssessors(log.competency_id);
+        };
+
+        const cancelEditTraineeComment = () => {
+          editingTraineeBlockIndex.value = null;
+          editingTraineeBlockDate.value = '';
+          newPlanLog.value.trainee_comments = '';
+          newPlanLogImages.value = [];
+        };
+
+        const deleteTraineeComment = async (log, entry) => {
+          if (!log || !entry) return;
+          if (!(await customConfirm('Are you sure you want to delete this comment?', 'Delete Comment'))) return;
+          try {
+            const traineeName = user.value?.full_name || user.value?.username || 'Trainee';
+            const blocks = parseTraineeCommentBlocks(log.trainee_comments || '', traineeName, log.created_at || '');
+            if (entry.blockIndex !== undefined && blocks[entry.blockIndex]) {
+              blocks.splice(entry.blockIndex, 1);
+            }
+            const updatedComments = serializeTraineeBlocks(blocks);
+            const isDraft = log.status === 'Draft';
+            const res = await fetch(`/api/planning-logs/${log.id}`, {
+              method: 'PUT',
+              headers: getHeaders(true),
+              body: JSON.stringify({
+                patient_reference: log.patient_reference,
+                log_date: log.log_date,
+                trainee_comments: updatedComments,
+                assigned_assessor_id: log.assigned_assessor_id || 0,
+                is_draft: isDraft
+              })
+            });
+            if (!res.ok) throw new Error((await res.json()).error || 'Failed to delete comment');
+            if (editingPlanLogId.value === log.id) {
+              editingPlanLogOriginalComments.value = updatedComments;
+              if (editingTraineeBlockIndex.value === entry.blockIndex) {
+                cancelEditTraineeComment();
+              } else if (editingTraineeBlockIndex.value !== null && editingTraineeBlockIndex.value > entry.blockIndex) {
+                editingTraineeBlockIndex.value--;
+              }
+            }
+            await fetchMyPlanningLogs();
+          } catch (e) {
+            customAlert(e.message || 'Failed to delete comment.', 'Error');
+          }
         };
 
         const cancelEditPlanLog = () => {
           editingPlanLogId.value = null;
           editingPlanLogAssessorComments.value = '';
+          editingPlanLogOriginalComments.value = '';
+          editingPlanLogOriginalStatus.value = '';
+          editingPlanLogOriginalCreatedAt.value = '';
+          editingTraineeBlockIndex.value = null;
+          editingTraineeBlockDate.value = '';
+          newPlanLogImages.value = [];
           newPlanLog.value = { patient_reference: '', log_date: new Date().toISOString().split('T')[0], trainee_comments: '', assigned_assessor_id: '' };
         };
 
@@ -10528,49 +11312,7 @@
           expandedCaseLogIds.value[id] = !expandedCaseLogIds.value[id];
         };
 
-        const submitLogReview = async (log) => {
-          try {
-            const res = await fetch(`/api/planning-logs/review/${log.id}`, { 
-              method: 'PUT', 
-              headers: getHeaders(true), 
-              body: JSON.stringify({ 
-                score: log.review_score, 
-                assessor_comments: log.review_comments,
-                is_draft: false 
-              }) 
-            });
-            if (!res.ok) throw new Error((await res.json()).error);
-            customAlert("Case log completed successfully.", "Success");
-            await fetchAssessorQueue();
-            if (selectedCell.value) {
-              await fetchPlanningLogs(selectedCell.value.user.id, selectedCell.value.comp.id);
-            }
-            await fetchData();
-          } catch(e) { customAlert(e.message, "Error"); }
-        };
-
-        const saveDraftLogReview = async (log) => {
-          try {
-            const res = await fetch(`/api/planning-logs/review/${log.id}`, { 
-              method: 'PUT', 
-              headers: getHeaders(true), 
-              body: JSON.stringify({ 
-                score: log.review_score || null, 
-                assessor_comments: log.review_comments,
-                is_draft: true 
-              }) 
-            });
-            if (!res.ok) throw new Error((await res.json()).error);
-            customAlert("Feedback saved successfully.", "Success");
-            await fetchAssessorQueue();
-            if (selectedCell.value) {
-              await fetchPlanningLogs(selectedCell.value.user.id, selectedCell.value.comp.id);
-            }
-            await fetchData();
-          } catch(e) { customAlert(e.message, "Error"); }
-        };
-
-        const parseCommentBlocks = (text) => {
+        const parseRawCommentBlocks = (text) => {
           if (!text || !text.trim()) return [];
           const regex = /\[(?:Draft by|Review by|Saved by|Completed by|Comment by)?\s*([^\]]+?)\s+on\s+([0-9\/\-:\s,apmAPM]+?)(?:\s*-\s*(?:Score|Supervision):([^\]]+))?\]:\n?/g;
           const entries = [];
@@ -10626,6 +11368,220 @@
           return entries;
         };
 
+        const parseCommentBlocks = (text) => {
+          const rawEntries = parseRawCommentBlocks(text);
+          const allBlocks = [];
+          rawEntries.forEach((entry, rawPos) => {
+            const editMatch = (entry.content || '').match(/^\[EDIT_BLOCK:(\d+)\]\r?\n([\s\S]*)$/);
+            const delMatch = (entry.content || '').match(/^\[DELETE_BLOCK:(\d+)\]\s*$/);
+            if (editMatch) {
+              const targetIdx = parseInt(editMatch[1], 10);
+              const updatedBody = (editMatch[2] || '').trim();
+              if (!isNaN(targetIdx) && allBlocks[targetIdx]) {
+                allBlocks[targetIdx].content = updatedBody;
+                allBlocks[targetIdx].editedDate = entry.date || '';
+              }
+            } else if (delMatch) {
+              const targetIdx = parseInt(delMatch[1], 10);
+              if (!isNaN(targetIdx) && allBlocks[targetIdx]) {
+                allBlocks[targetIdx]._deleted = true;
+              }
+            } else {
+              allBlocks.push({
+                ...entry,
+                blockIndex: allBlocks.length,
+                rawPos,
+                editedDate: '',
+                _deleted: false
+              });
+            }
+          });
+          return allBlocks.filter(b => !b._deleted);
+        };
+
+        const buildTrainerReviewPayload = (log, isDraft) => {
+          const trainerName = user.value?.full_name || user.value?.username || 'Trainer';
+          const nowStamp = formatCommentDateTime(new Date());
+          const rawBlocks = parseRawCommentBlocks(log.assessor_comments || '');
+          const resolvedBlocks = parseCommentBlocks(log.assessor_comments || '');
+          const lastRaw = rawBlocks.length > 0 ? rawBlocks[rawBlocks.length - 1] : null;
+          const lastRawIsSameTrainer = Boolean(lastRaw && lastRaw.trainer && lastRaw.trainer.toLowerCase() === trainerName.toLowerCase());
+          const newText = (log.review_comments || '').trim();
+
+          const supervisionLabels = {
+            1: '1. Observation',
+            2: '2. Direct Supervision',
+            3: '3. Indirect Supervision',
+            4: '4. Independent Practice'
+          };
+          const levelText = log.review_score ? (supervisionLabels[log.review_score] || `Level ${log.review_score}`) : '';
+
+          const isEditingSpecific = log.editingBlockIndex !== null && log.editingBlockIndex !== undefined;
+          if (isEditingSpecific) {
+            const targetIdx = log.editingBlockIndex;
+            const targetBlock = resolvedBlocks.find(b => b.blockIndex === targetIdx);
+            const isTargetLastRaw = Boolean(
+              lastRawIsSameTrainer &&
+              targetBlock &&
+              targetBlock.rawPos === rawBlocks.length - 1
+            );
+
+            if (isTargetLastRaw) {
+              if (isDraft) {
+                return `${targetBlock.header}\n${newText}`;
+              } else {
+                const updatedPart = newText ? `${targetBlock.header}\n${newText}` : `${targetBlock.header}\n${targetBlock.content}`;
+                const completedHeader = `[Completed by ${trainerName} on ${nowStamp} - Supervision: ${levelText}]:`;
+                return `${updatedPart}\n\n${completedHeader}\nReview completed (${levelText}).`;
+              }
+            } else {
+              const patchContent = `[EDIT_BLOCK:${targetIdx}]\n${newText}`;
+              if (isDraft) {
+                if (lastRawIsSameTrainer) {
+                  return `${lastRaw.header}\n${lastRaw.content}\n\n[Comment by ${trainerName} on ${nowStamp}]:\n${patchContent}`;
+                }
+                return patchContent;
+              } else {
+                const completedHeader = `[Completed by ${trainerName} on ${nowStamp} - Supervision: ${levelText}]:`;
+                const parts = [];
+                if (lastRawIsSameTrainer) parts.push(`${lastRaw.header}\n${lastRaw.content}`);
+                parts.push(`[Comment by ${trainerName} on ${nowStamp}]:\n${patchContent}`);
+                parts.push(`${completedHeader}\nReview completed (${levelText}).`);
+                return parts.join('\n\n');
+              }
+            }
+          }
+
+          // Adding a brand-new comment entry (always appends AFTER previous entries)
+          const effectiveText = newText || (!isDraft ? `Review completed (${levelText}).` : '');
+          if (!effectiveText) return '';
+
+          if (lastRawIsSameTrainer) {
+            const newHeader = isDraft
+              ? `[Saved by ${trainerName} on ${nowStamp}]:`
+              : `[Completed by ${trainerName} on ${nowStamp} - Supervision: ${levelText}]:`;
+            return `${lastRaw.header}\n${lastRaw.content}\n\n${newHeader}\n${effectiveText}`;
+          }
+          return effectiveText;
+        };
+
+        const buildTrainerDeletePayload = (log, targetIdx) => {
+          const trainerName = user.value?.full_name || user.value?.username || 'Trainer';
+          const nowStamp = formatCommentDateTime(new Date());
+          const rawBlocks = parseRawCommentBlocks(log.assessor_comments || '');
+          const resolvedBlocks = parseCommentBlocks(log.assessor_comments || '');
+          const lastRaw = rawBlocks.length > 0 ? rawBlocks[rawBlocks.length - 1] : null;
+          const lastRawIsSameTrainer = Boolean(lastRaw && lastRaw.trainer && lastRaw.trainer.toLowerCase() === trainerName.toLowerCase());
+          const targetBlock = resolvedBlocks.find(b => b.blockIndex === targetIdx);
+          const isTargetLastRaw = Boolean(lastRawIsSameTrainer && targetBlock && targetBlock.rawPos === rawBlocks.length - 1);
+
+          if (isTargetLastRaw) {
+            // Sending empty string drops the last raw block directly on the server
+            return '';
+          }
+          const delDirective = `[DELETE_BLOCK:${targetIdx}]`;
+          if (lastRawIsSameTrainer) {
+            return `${lastRaw.header}\n${lastRaw.content}\n\n[Comment by ${trainerName} on ${nowStamp}]:\n${delDirective}`;
+          }
+          return delDirective;
+        };
+
+        const deleteTrainerComment = async (entry) => {
+          if (!activeLogReview.value || !entry) return;
+          if (!(await customConfirm('Are you sure you want to delete this comment?', 'Delete Comment'))) return;
+          try {
+            const log = activeLogReview.value;
+            const payloadComments = buildTrainerDeletePayload(log, entry.blockIndex);
+            const res = await fetch(`/api/planning-logs/review/${log.id}`, {
+              method: 'PUT',
+              headers: getHeaders(true),
+              body: JSON.stringify({
+                score: log.review_score || null,
+                assessor_comments: payloadComments,
+                is_draft: true
+              })
+            });
+            const data = await res.json().catch(() => ({}));
+            if (!res.ok) throw new Error(data.error || 'Failed to delete comment');
+            activeLogReview.value.assessor_comments = data.assessor_comments || '';
+            if (activeLogReview.value.editingBlockIndex === entry.blockIndex) {
+              cancelEditTrainerComment();
+            }
+            await fetchAssessorQueue();
+            if (selectedCell.value) {
+              await fetchPlanningLogs(selectedCell.value.user.id, selectedCell.value.comp.id);
+            }
+          } catch (e) {
+            customAlert(e.message || 'Failed to delete comment.', 'Error');
+          }
+        };
+
+        const canEditTrainerComment = (entry) => {
+          if (!entry || entry.role !== 'trainer') return false;
+          const currentTrainerName = (user.value?.full_name || user.value?.username || '').trim().toLowerCase();
+          return Boolean(currentTrainerName && entry.author && entry.author.trim().toLowerCase() === currentTrainerName);
+        };
+
+        const startEditTrainerComment = (entry) => {
+          if (!activeLogReview.value || !entry) return;
+          activeLogReview.value.editingBlockIndex = entry.blockIndex;
+          activeLogReview.value.editingBlockDate = entry.date || '';
+          activeLogReview.value.review_comments = entry.rawContent || entry.text || '';
+          activeLogReview.value._initial_comments = activeLogReview.value.review_comments;
+        };
+
+        const cancelEditTrainerComment = () => {
+          if (!activeLogReview.value) return;
+          activeLogReview.value.editingBlockIndex = null;
+          activeLogReview.value.editingBlockDate = '';
+          activeLogReview.value.review_comments = '';
+          activeLogReview.value._initial_comments = '';
+        };
+
+        const submitLogReview = async (log) => {
+          try {
+            const payloadComments = buildTrainerReviewPayload(log, false);
+            const res = await fetch(`/api/planning-logs/review/${log.id}`, { 
+              method: 'PUT', 
+              headers: getHeaders(true), 
+              body: JSON.stringify({ 
+                score: log.review_score, 
+                assessor_comments: payloadComments,
+                is_draft: false 
+              }) 
+            });
+            if (!res.ok) throw new Error((await res.json()).error);
+            customAlert("Case log completed successfully.", "Success");
+            await fetchAssessorQueue();
+            if (selectedCell.value) {
+              await fetchPlanningLogs(selectedCell.value.user.id, selectedCell.value.comp.id);
+            }
+            await fetchData();
+          } catch(e) { customAlert(e.message, "Error"); }
+        };
+
+        const saveDraftLogReview = async (log) => {
+          try {
+            const payloadComments = buildTrainerReviewPayload(log, true);
+            const res = await fetch(`/api/planning-logs/review/${log.id}`, { 
+              method: 'PUT', 
+              headers: getHeaders(true), 
+              body: JSON.stringify({ 
+                score: log.review_score || null, 
+                assessor_comments: payloadComments,
+                is_draft: true 
+              }) 
+            });
+            if (!res.ok) throw new Error((await res.json()).error);
+            customAlert("Feedback saved successfully.", "Success");
+            await fetchAssessorQueue();
+            if (selectedCell.value) {
+              await fetchPlanningLogs(selectedCell.value.user.id, selectedCell.value.comp.id);
+            }
+            await fetchData();
+          } catch(e) { customAlert(e.message, "Error"); }
+        };
+
         const parseTrainerCommentsTrail = (text, currentTrainerName) => {
           if (!text) return { otherBlocks: [], myContent: '', hasPreviousComments: false };
           const entries = parseCommentBlocks(text);
@@ -10655,12 +11611,9 @@
         };
 
         const openLogReviewModal = (log) => {
-          const currentTrainerName = user.value.full_name || user.value.username;
-          const parsed = parseTrainerCommentsTrail(log.assessor_comments, currentTrainerName);
           const traineeName = log.trainee_name || (selectedCell.value ? selectedCell.value.user.full_name : 'Trainee');
           const category = log.category || (selectedCell.value ? selectedCell.value.comp.category : '');
           const task_name = log.task_name || (selectedCell.value ? selectedCell.value.comp.task_name : '');
-          const initialComments = parsed.myContent || '';
           const initialScore = log.score || undefined;
 
           activeLogReview.value = {
@@ -10668,11 +11621,11 @@
             trainee_name: traineeName,
             category: category,
             task_name: task_name,
-            otherFeedbackBlocks: parsed.otherBlocks,
-            review_comments: initialComments,
+            review_comments: '',
             review_score: initialScore,
-            hasPreviousComments: parsed.hasPreviousComments,
-            _initial_comments: initialComments,
+            editingBlockIndex: null,
+            editingBlockDate: '',
+            _initial_comments: '',
             _initial_score: initialScore
           };
           showUnsavedReviewPrompt.value = false;
@@ -12508,6 +13461,10 @@
           logbookStatusFilters.value = ['t', 'a', 'm'];
           logStatusFilter.value = 'all';
           assessorQueue.value = [];
+          allSectionPendingLogsCount.value = null;
+          pendingLogsFetchSeq++;
+          statAuditLogs.value = [];
+          statAuditFetchSeq++;
           // Close any open authenticated modals so stale UI cannot remain after logout
           selectedCell.value = null;
           statCompModal.value.isOpen = false;
@@ -12539,8 +13496,14 @@
 
         const fetchStatistics = async () => {
           try {
-            const res = await fetch('/api/statistics', { headers: getHeaders() });
-            statistics.value = await res.json();
+            const [res] = await Promise.all([
+              fetch('/api/statistics', { headers: getHeaders() }),
+              fetchSectionPendingLogsCount(),
+              fetchStatAuditLogs()
+            ]);
+            if (res.ok) {
+              statistics.value = await res.json();
+            }
           } catch(e) { console.error(e); }
         };
 
@@ -12574,6 +13537,9 @@
           if (newTab === 'trainer') { fetchAssessorQueue(); }
           if (newTab === 'assessor') { fetchVivaQueue(); fetchPreAssessmentQueue(); }
           if (newTab === 'logbook') { fetchMyPlanningLogs(); }
+          if (newTab === 'admin' && adminSubTab.value === 'statistics' && user.value?.is_superuser) {
+            fetchStatistics();
+          }
         });
 
         const uploadStats = ref([]);
@@ -12705,8 +13671,8 @@
             const data = await res.json();
             
             const backupPayload = {
-              version: data.version || '2.9',
-              app_version: data.app_version || '2.9.0',
+              version: data.version || '2.91',
+              app_version: data.app_version || '2.9.1',
               scope: scope,
               date: data.date,
               databases: data.databases || data.backup,
@@ -12743,7 +13709,7 @@
             });
             const data = await res.json();
             if (!res.ok) throw new Error(data.error || 'Restore failed');
-            const vMsg = data.restored_version ? ` (Source version: ${data.restored_version}, Target: v${data.current_version || '2.9'})` : '';
+            const vMsg = data.restored_version ? ` (Source version: ${data.restored_version}, Target: v${data.current_version || '2.91'})` : '';
             await customAlert(`Database restored and migrated successfully${vMsg}. The application will now reload to apply changes.`, "Success");
             window.location.reload();
           } catch(e) { customAlert("Invalid backup file or restore failed: " + e.message, "Error"); }
@@ -13009,14 +13975,14 @@
                   canCarryOutAssessment, canSeeAssessmentRecords, assessmentLockedTooltip, canAdminOverride, showConcessionToggle, showConcessionPanel, assessmentRecords, loadingAssessmentRecords, showAssessmentForm, isSubmittingAssessment, newAssessment, setAssessmentResult, onAssessmentTypeChange, openAssessmentForm, cancelAssessmentForm, fetchAssessmentRecords, submitAssessmentRecord, isCompetentToTrainComp, isAssessorForCompetency,
                   userTimingModal, userTimingStats, cohortTimingStats, medianLeaderboard, openUserTimingStats, closeUserTimingModal, closeStatCompModal, formatDurationMins,
                   userProgressRecord, userTimeTakenDays, userTimeTakenDisplay, compAchieveStats, timeToAchieveIndicator, cohortAvgRecords, totalRecordsIndicator, cohortAvgMinMins, minTimeIndicator, cohortAvgMaxMins, maxTimeIndicator, meanTimeIndicator, medianTimeIndicator,
-                  auditLogs, fetchAuditLogs, assessorQueue, fetchAssessorQueue, planningLogs, scoredPlanningLogs, planLogsChartMode, renderPlanLogsProgressionChart, eligibleAssessors, newPlanLog, submitPlanLog, submitLogReview, showingPlanLogs, expandedCaseLogIds, toggleExpandedCaseLog, groupedAssessorQueue, onlyAssignedToMeTrainer, onlyAssignedToMeAssessor, trainerUserSearch, assessorUserSearch, myAssignedLogsCount, otherTrainableLogsCount, totalTrainableLogsCount, myAssignedAssessmentsCount, totalAssessmentsCount, outstandingTrainerTasksCount, outstandingAssessorTasksCount, displayedAssessorQueue, filteredGroupedVivaQueue, filteredGroupedPreAssessmentQueue, editingPlanLogId, editingPlanLogAssessorComments, toggleLogbookView, toggleLogbookAdd, activeLogbookCompId, activeLogbookMode, activeLogbookViewCompIds, isLogbookCompViewOpen, setLogbookStatusFilter, editPlanLog, cancelEditPlanLog, deletePlanLog, deleteImpactModal, closeDeleteImpactModal, executeDeleteCompetency,
+                  auditLogs, fetchAuditLogs, assessorQueue, fetchAssessorQueue, planningLogs, scoredPlanningLogs, planLogsChartMode, renderPlanLogsProgressionChart, eligibleAssessors, newPlanLog, submitPlanLog, submitLogReview, showingPlanLogs, expandedCaseLogIds, toggleExpandedCaseLog, groupedAssessorQueue, onlyAssignedToMeTrainer, onlyAssignedToMeAssessor, trainerUserSearch, assessorUserSearch, myAssignedLogsCount, otherTrainableLogsCount, totalTrainableLogsCount, myAssignedAssessmentsCount, totalAssessmentsCount, outstandingTrainerTasksCount, outstandingAssessorTasksCount, displayedAssessorQueue, filteredGroupedVivaQueue, filteredGroupedPreAssessmentQueue, editingPlanLogId, editingPlanLogAssessorComments, editingPlanLogOriginalComments, editingPlanLogOriginalStatus, editingPlanLogOriginalCreatedAt, editingTraineeBlockIndex, editingTraineeBlockDate, startEditTraineeComment, cancelEditTraineeComment, deleteTraineeComment, newPlanLogImages, isUploadingLogImage, handlePlanLogImagePaste, handlePlanLogImageSelect, removeNewPlanLogImage, imagePreviewModal, openImagePreview, closeImagePreview, buildLogConversationTimeline, toggleLogbookView, toggleLogbookAdd, activeLogbookCompId, activeLogbookMode, activeLogbookViewCompIds, isLogbookCompViewOpen, setLogbookStatusFilter, editPlanLog, cancelEditPlanLog, deletePlanLog, deleteImpactModal, closeDeleteImpactModal, executeDeleteCompetency,
                    logbookCompetencies, allLogbookCompetencies, hasLogbookCompetencies, logbookActiveTrainingOnly, logbookSearchQuery, expandedLogbookCategories, toggleLogbookCategory, isLogbookCategoryExpanded, expandAllLogbookCategories, collapseAllLogbookCategories, activeTrainingCompsCount, totalLogbookCompsCount, logbookStatusFilters, toggleLogbookStatusFilter, isLogbookFilterDefault, logbookStatusCounts, getApprovedLogsCount, getSubmissionsCount, getCompPlanningLogs, getAllCompPlanningLogs, logStatusFilter, myPlanningLogs, fetchMyPlanningLogs, isTrainerInAny, isCompetentToTrainAny,
                  vivaQueue, fetchVivaQueue, vivaSummaries, fetchVivaSummaries, takingViva, vivaData, vivaAnswers, vivaAssessorId, getLatestViva, loadVivaForTaking, submitVivaSelf, submitVivaReview, showingVivaFor, toggleVivaScore, groupedVivaQueue, activeVivaReview, submitVivaReviewModal,
                  preAssessmentQueue, fetchPreAssessmentQueue, preAssessmentSummaries, fetchPreAssessmentSummaries, takingPreAssessment, preAssessmentData, preAssessmentAnswers, preAssessmentAssessorId, preAssessmentSubmitToAll, preAssessmentEligibleAssessors, canSubmitPreAssessment, showingPreAssessmentFor, togglePreAssessmentReview, getLatestPreAssessment, loadPreAssessmentForTaking, submitPreAssessmentSelf, submitPreAssessmentReview, activePreAssessmentReview, openPreAssessmentReview, submitPreAssessmentReviewModal, activePreAssessmentHistory, preAssessmentHistory, openPreAssessmentHistory, closePreAssessmentHistory, getPreAssessmentResponse, getPreAssessmentQuestionReview, groupedPreAssessmentQueue,
                  createNewLibraryQuiz, standardQuizzes, selfAssessments, preAssessments, quizSearchQuery, moveQuestion,
                  viewingQuizResults, viewQuizResults, isAnswerCorrect, isOptionSelected, isOptionCorrect, getOptionClass, getOptionText,
                  toggleSectionGamification, isGamificationEnabled, userBadgeStats, myBadges, toggleSectionLeaderboardType,
-        parseCommentBlocks
+        parseCommentBlocks, canEditTrainerComment, startEditTrainerComment, cancelEditTrainerComment, deleteTrainerComment
         };
       }
     }).mount('#app');
